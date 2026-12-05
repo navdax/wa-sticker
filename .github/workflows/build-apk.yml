@@ -1,35 +1,50 @@
-name: Android APK Build
+name: Build APK
 
 on:
+  workflow_dispatch:
   push:
-    branches: [ "main", "master" ]
+    branches: ["master", "main"]
   pull_request:
-    branches: [ "main", "master" ]
-  workflow_dispatch: # GitHub arayüzünden manuel tetiklemek için
+    branches: ["master", "main"]
 
 jobs:
   build:
     runs-on: ubuntu-latest
 
     steps:
-      - name: Kodu Çek (Checkout)
+      - name: Checkout
         uses: actions/checkout@v4
 
-      - name: JDK 17 Kurulumu
+      - name: Set up JDK 11
         uses: actions/setup-java@v4
         with:
-          java-version: '17'
-          distribution: 'temurin'
-          cache: gradle # Sonraki build işlemlerini hızlandırır
+          distribution: temurin
+          java-version: "11"
+          cache: gradle
 
-      - name: Gradlew Çalıştırma İzni Ver
-        run: chmod +x gradlew
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
 
-      - name: Debug APK Oluştur
-        run: ./gradlew assembleDebug
+      - name: Install Android SDK packages
+        run: |
+          yes | sdkmanager --licenses > /dev/null
+          sdkmanager \
+            "platform-tools" \
+            "platforms;android-30" \
+            "build-tools;30.0.3" \
+            "platforms;android-31" \
+            "build-tools;31.0.0"
 
-      - name: APK Dosyasını Yükle (Artifact)
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: 6.7.1
+
+      - name: Build debug APK
+        run: gradle --stacktrace --no-daemon :app:assembleDebug
+
+      - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
-          name: app-debug-apk
+          name: wa-sticker-debug-apk
           path: app/build/outputs/apk/debug/*.apk
