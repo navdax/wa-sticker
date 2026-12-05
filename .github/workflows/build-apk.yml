@@ -1,41 +1,35 @@
-name: Build Android APK
+name: Android APK Build
 
 on:
   push:
-    branches: [ "main", "master" ] # main veya master branch'ine push yapıldığında çalışır
+    branches: [ "main", "master" ]
   pull_request:
     branches: [ "main", "master" ]
-  workflow_dispatch: # GitHub arayüzünden manuel olarak başlatabilmek için
+  workflow_dispatch: # GitHub arayüzünden manuel tetiklemek için
 
 jobs:
   build:
     runs-on: ubuntu-latest
 
     steps:
-      # 1. Depodaki kodları çek
-      - name: Checkout Source Code
+      - name: Kodu Çek (Checkout)
         uses: actions/checkout@v4
 
-      # 2. Java (JDK 17) ortamını kur
-      - name: Set up JDK 17
+      - name: JDK 17 Kurulumu
         uses: actions/setup-java@v4
         with:
           java-version: '17'
           distribution: 'temurin'
-          cache: gradle # Bağımlılıkları önbelleğe alarak sonraki derlemeleri hızlandırır
+          cache: gradle # Sonraki build işlemlerini hızlandırır
 
-      # 3. Gradle wrapper'a çalıştırma izni ver
-      - name: Grant execute permission for gradlew
+      - name: Gradlew Çalıştırma İzni Ver
         run: chmod +x gradlew
 
-      # 4. Debug APK'yı derle
-      - name: Build with Gradle
+      - name: Debug APK Oluştur
         run: ./gradlew assembleDebug
 
-      # 5. Üretilen APK'yı Artifact olarak yükle
-      - name: Upload APK
+      - name: APK Dosyasını Yükle (Artifact)
         uses: actions/upload-artifact@v4
         with:
           name: app-debug-apk
           path: app/build/outputs/apk/debug/*.apk
-          retention-days: 7 # APK'nın sunucuda saklanacağı gün sayısı
