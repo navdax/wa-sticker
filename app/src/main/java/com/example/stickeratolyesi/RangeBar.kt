@@ -21,7 +21,9 @@ class RangeBar(c: Context, private val total: Long, private val maxSpan: Long = 
     private val knob = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.WHITE }
     private val ring = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Ui.G; style = Paint.Style.STROKE; strokeWidth = Ui.dp(c, 3).toFloat() }
     private val pad = Ui.dp(c, 18).toFloat()
-    private var drag = 0
+    /** 0: sürüklenmiyor, 1: başlangıç, 2: bitiş tutamacı */
+    var drag = 0
+        private set
 
     override fun onMeasure(w: Int, h: Int) {
         setMeasuredDimension(MeasureSpec.getSize(w), Ui.dp(context, 56))
