@@ -11,6 +11,7 @@ import android.view.View
 import android.widget.*
 import com.google.mlkit.vision.common.InputImage
 import com.google.mlkit.vision.segmentation.subject.SubjectSegmentation
+import com.google.mlkit.vision.segmentation.subject.SubjectSegmenter
 import com.google.mlkit.vision.segmentation.subject.SubjectSegmenterOptions
 import java.io.File
 import java.io.FileOutputStream
@@ -22,6 +23,10 @@ class EditorActivity : Activity() {
     private lateinit var lassoBtn: Button
     private lateinit var borderBtn: Button
     private val borderNames = arrayOf("Kapalı", "İnce", "Orta", "Kalın")
+    private lateinit var zoomBar: SeekBar
+    private lateinit var zoomLbl: TextView
+    private var seg: SubjectSegmenter? = null
+    private var segBusy = false
     private fun dp(v: Int) = Ui.dp(this, v)
     private fun toast(s: String) = Toast.makeText(this, s, Toast.LENGTH_LONG).show()
 
@@ -38,6 +43,22 @@ class EditorActivity : Activity() {
 
         hint = Ui.label(this, "", 12f, false, Ui.MUT).apply { setPadding(dp(4), dp(8), dp(4), dp(8)) }
         root.addView(hint)
+
+        val zr = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = android.view.Gravity.CENTER_VERTICAL }
+        zoomLbl = Ui.label(this, "Boyut: 100%", 13f, true, Ui.INK)
+        zoomBar = SeekBar(this).apply { max = 370; progress = 70 }
+        zoomBar.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+            override fun onProgressChanged(sb: SeekBar?, p: Int, fromUser: Boolean) {
+                if (fromUser) view.setZoom((30 + p) / 100f)
+                zoomLbl.text = "Boyut: ${30 + p}%"
+            }
+            override fun onStartTrackingTouch(sb: SeekBar?) { view.beginTransform() }
+            override fun onStopTrackingTouch(sb: SeekBar?) {}
+        })
+        view.onZoomChanged = { z -> zoomBar.progress = ((z * 100).toInt() - 30).coerceIn(0, 370) }
+        zr.addView(zoomLbl, LinearLayout.LayoutParams(dp(96), -2))
+        zr.addView(zoomBar, LinearLayout.LayoutParams(0, -2, 1f))
+        root.addView(zr)
 
         val tools = LinearLayout(this)
         lassoBtn = tool("✂️\nKes") { setLasso(!view.lasso) }
@@ -89,23 +110,35 @@ class EditorActivity : Activity() {
         lassoBtn.background = Ui.bg(this, if (on) Ui.G else Ui.SOFT, 12)
         lassoBtn.setTextColor(if (on) Color.WHITE else Ui.G)
         hint.text = if (on) "Sticker'ın etrafını parmağınla çiz; çizdiğin alan kalır, dışı silinir."
-        else "Yazıyı sürükleyerek taşı, dokunarak düzenle."
+        else "Boşluğu sürükle: görseli taşı · iki parmak ya da kaydırıcı: büyüt/küçült · yazıya dokun: düzenle."
     }
 
-    private fun removeBg() {
-        toast("Arka plan siliniyor… (ilk seferde model indirilebilir, internet gerekir)")
-        val seg = SubjectSegmentation.getClient(SubjectSegmenterOptions.Builder().enableForegroundBitmap().build())
-        seg.process(InputImage.fromBitmap(view.base, 0))
+    private fun segmenter(): SubjectSegmenter =
+        seg ?: SubjectSegmentation.getClient(SubjectSegmenterOptions.Builder().enableForegroundBitmap().build()).also { seg = it }
+
+    private fun resetSegmenter() { try { seg?.close() } catch (e: Exception) {}; seg = null }
+
+    /** Arka planı siler. Aynı istemci tekrar kullanılır; hata olursa istemci yenilenip bir kez daha denenir. */
+    private fun removeBg(retry: Boolean = true) {
+        if (segBusy) { toast("Önceki işlem sürüyor, bir saniye bekle"); return }
+        segBusy = true
+        if (retry) toast("Arka plan siliniyor… (ilk seferde model indirilebilir, internet gerekir)")
+        view.bake()
+        val src = view.base.copy(Bitmap.Config.ARGB_8888, false)
+        segmenter().process(InputImage.fromBitmap(src, 0))
             .addOnSuccessListener { r ->
+                segBusy = false
                 val fg = r.foregroundBitmap
-                if (fg != null) view.applySegment(fg) else toast("Görselde ayrılacak bir konu bulunamadı")
-                seg.close()
+                if (fg != null && !isFinishing) view.applySegment(fg.copy(Bitmap.Config.ARGB_8888, false)) else toast("Görselde ayrılacak bir konu bulunamadı")
             }
             .addOnFailureListener { e ->
-                toast("Arka plan silinemedi: ${e.message}")
-                seg.close()
+                segBusy = false
+                resetSegmenter()
+                if (retry && !isFinishing) removeBg(false) else toast("Arka plan silinemedi: ${e.message}")
             }
     }
+
+    override fun onDestroy() { resetSegmenter(); super.onDestroy() }
 
     private fun textDialog(item: EditorView.TextItem?) {
         val box = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(20), dp(8), dp(20), 0) }

@@ -15,6 +15,7 @@ class MainActivity : Activity() {
     lateinit var body: LinearLayout; lateinit var tabs: LinearLayout
     var tab = 0; var open: Pack? = null; var target: Pack? = null
     var pend: Uri? = null; var pendT = ""
+    var iconTarget: Pack? = null
     val lim = arrayOf<InputFilter>(InputFilter.LengthFilter(128))
     fun dp(v: Int) = Ui.dp(this, v)
     fun toast(s: String) = Toast.makeText(this, s, Toast.LENGTH_LONG).show()
@@ -63,14 +64,21 @@ class MainActivity : Activity() {
         body.addView(c1); body.addView(Ui.gap(this, 12))
         body.addView(pickCard("🖼️  Görsel", "Fotoğraftan sticker yap: kes, arka planı otomatik sil, yazı ve kenarlık ekle.", arrayOf("image/*")))
         body.addView(Ui.gap(this, 12))
-        body.addView(pickCard("🎞️  GIF / Video", "Hareketli sticker yap: videonun istediğin bölümünü seç (en fazla 8 sn).", arrayOf("video/*", "image/gif")))
+        body.addView(pickCard("🎞️  GIF / Video", "Hareketli sticker yap: galeriden seç ya da Giphy / KLIPY'de GIF ara. İstediğin bölümü (en fazla 8 sn) ve boyutu ayarlarsın.", arrayOf("video/*", "image/gif"), true))
         body.addView(Ui.gap(this, 12))
         body.addView(Ui.label(this, "Aynı pakette hareketli ve statik sticker bir arada olabilir; WhatsApp\u2019a eklerken karma ekleyebilir ya da ikiye bölebilirsin.", 12f, false, Ui.MUT))
     }
-    fun pickCard(t: String, d: String, types: Array<String>): View {
+    fun pickCard(t: String, d: String, types: Array<String>, online: Boolean = false): View {
         val c = Ui.card(this)
         c.addView(Ui.label(this, t, 17f, true)); c.addView(Ui.label(this, d, 13f, false, Ui.MUT)); c.addView(Ui.gap(this, 8))
-        c.addView(Ui.btn(this, "Seç") { startActivityForResult(Intent(Intent.ACTION_GET_CONTENT).setType("*/*").putExtra(Intent.EXTRA_MIME_TYPES, types), 1) })
+        val gallery = { startActivityForResult(Intent(Intent.ACTION_GET_CONTENT).setType("*/*").putExtra(Intent.EXTRA_MIME_TYPES, types), 1) }
+        c.addView(Ui.btn(this, "Seç") {
+            if (!online) gallery()
+            else AlertDialog.Builder(this).setTitle("GIF / Video kaynağı")
+                .setItems(arrayOf("📁  Galeriden video / GIF seç", "🔎  Çevrimiçi GIF ara (Giphy, KLIPY)")) { _, i ->
+                    if (i == 0) gallery() else startActivityForResult(Intent(this, GifSearchActivity::class.java), 6)
+                }.show()
+        })
         return c
     }
     fun newPack(done: (Pack) -> Unit) {
@@ -90,7 +98,7 @@ class MainActivity : Activity() {
     fun packCard(p: Pack): View {
         val cd = Ui.card(this); val fl = p.stickers()
         cd.addView(Ui.label(this, p.name, 17f, true))
-        cd.addView(Ui.label(this, "${fl.size} sticker" + (if (p.mixed) " · karma paket" else if (p.animated) " · hareketli paket" else "") + (if (fl.size < 3) " · en az 3 gerekli" else ""), 13f, false, Ui.MUT))
+        cd.addView(Ui.label(this, "${fl.size} sticker" + (if (p.mixed) " · karma paket" else if (p.animated) " · hareketli paket" else "") + (if (fl.size in 1 until Pack.WA_MIN) " · WhatsApp'ta ${Pack.WA_MIN}'e tamamlanır" else ""), 13f, false, Ui.MUT))
         val row = LinearLayout(this)
         fl.take(5).forEach { f -> row.addView(thumb(f, false), LinearLayout.LayoutParams(dp(56), dp(56)).apply { setMargins(0, dp(10), dp(6), dp(6)) }) }
         cd.addView(row)
@@ -111,6 +119,13 @@ class MainActivity : Activity() {
         val c1 = Ui.card(this); c1.addView(nm); c1.addView(au)
         c1.addView(Ui.btn(this, "Kaydet", false) { p.name = nm.text.toString(); p.author = au.text.toString(); p.bump(); toast("Kaydedildi") })
         body.addView(c1); body.addView(Ui.gap(this, 12))
+        val ic = Ui.card(this)
+        val irow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = android.view.Gravity.CENTER_VERTICAL }
+        p.iconSourceFile()?.let { irow.addView(thumb(it, false), LinearLayout.LayoutParams(dp(56), dp(56)).apply { rightMargin = dp(12) }) }
+        irow.addView(Ui.label(this, "Paket ikonu", 15f, true), LinearLayout.LayoutParams(0, -2, 1f))
+        irow.addView(Ui.btn(this, "Değiştir", false) { iconDialog(p) }.apply { layoutParams = LinearLayout.LayoutParams(dp(110), dp(44)) })
+        ic.addView(irow)
+        body.addView(ic); body.addView(Ui.gap(this, 12))
         body.addView(Ui.label(this, "${p.stickers().size} / 30 sticker · dokun: emoji · uzun bas: sil", 13f, false, Ui.MUT))
         val g = GridLayout(this).apply { columnCount = 3 }
         p.stickers().forEach { f ->
@@ -128,13 +143,56 @@ class MainActivity : Activity() {
                 .setPositiveButton("Sil") { _, _ -> p.delete(); open = null; render() }.setNegativeButton("Vazgeç", null).show()
         })
     }
+    fun iconDialog(p: Pack) {
+        AlertDialog.Builder(this).setTitle("Paket ikonu")
+            .setItems(arrayOf("Paketteki bir stickerı seç", "Galeriden görsel seç", "Otomatik (ilk sticker)")) { _, i ->
+                when (i) {
+                    0 -> iconFromPack(p)
+                    1 -> { iconTarget = p; startActivityForResult(Intent(Intent.ACTION_GET_CONTENT).setType("image/*"), 5) }
+                    else -> { p.iconChoice = ""; p.bump(); render() }
+                }
+            }.show()
+    }
+    fun iconFromPack(p: Pack) {
+        val fl = p.stickers()
+        if (fl.isEmpty()) { toast("Önce pakete bir sticker ekle"); return }
+        val g = GridLayout(this).apply { columnCount = 4; setPadding(dp(8), dp(8), dp(8), dp(8)) }
+        lateinit var dlg: AlertDialog
+        fl.forEach { f ->
+            g.addView(thumb(f, false).apply {
+                layoutParams = GridLayout.LayoutParams().apply { width = dp(64); height = dp(64); setMargins(dp(4), dp(4), dp(4), dp(4)) }
+                setOnClickListener { p.iconChoice = f.name; p.bump(); dlg.dismiss(); render() }
+            })
+        }
+        dlg = AlertDialog.Builder(this).setTitle("İkon olarak kullanılacak sticker")
+            .setView(ScrollView(this).apply { addView(g) }).setNegativeButton("Vazgeç", null).create()
+        dlg.show()
+    }
+    /** Galeriden seçilen görseli ortadan kare kırpıp paket ikonu olarak kaydeder. */
+    fun saveIcon(p: Pack, u: Uri) {
+        Thread {
+            try {
+                val b = ImageDecoder.decodeBitmap(ImageDecoder.createSource(contentResolver, u)) { dec, info, _ ->
+                    dec.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
+                    val m = maxOf(info.size.width, info.size.height)
+                    if (m > 1024) { val k = 1024f / m; dec.setTargetSize(maxOf(1, (info.size.width * k).toInt()), maxOf(1, (info.size.height * k).toInt())) }
+                }
+                val side = minOf(b.width, b.height)
+                val sq = Bitmap.createBitmap(b, (b.width - side) / 2, (b.height - side) / 2, side, side)
+                val icon = Bitmap.createScaledBitmap(sq, 256, 256, true)
+                java.io.FileOutputStream(p.iconFile).use { icon.compress(Bitmap.CompressFormat.PNG, 100, it) }
+                p.iconChoice = "custom"; p.bump()
+                runOnUiThread { toast("Paket ikonu güncellendi"); render() }
+            } catch (e: Exception) { runOnUiThread { toast("İkon kaydedilemedi: ${e.message}") } }
+        }.start()
+    }
     fun emojiDialog(p: Pack, f: File) {
         val et = EditText(this).apply { setText(p.emojis(f).replace(",", "")) }
         AlertDialog.Builder(this).setTitle("Emoji (en fazla 3)").setView(et)
             .setPositiveButton("Tamam") { _, _ -> p.setEmoji(f, et.text.toString()); p.bump() }.show()
     }
     fun send(p: Pack) {
-        if (p.stickers().size < Pack.MIN_STICKERS) { toast("En az ${Pack.MIN_STICKERS} sticker gerekli"); return }
+        if (p.stickers().size < Pack.MIN_STICKERS) { toast("Önce pakete bir sticker ekle"); return }
         if (p.mixed) {
             AlertDialog.Builder(this).setTitle("Karma paket")
                 .setMessage("Bu pakette hareketli ve statik sticker var. WhatsApp bir paketin ya hep hareketli ya hep statik olmasını ister.\n\n• Karma ekle: statikler 2 kareli hareketliye çevrilerek aynı pakete eklenir (hareket etmez).\n• İkiye böl: “${p.name} (Hareketli)” ve “${p.name} (Statik)” paketleri oluşturulur.")
@@ -148,11 +206,10 @@ class MainActivity : Activity() {
     fun splitPack(p: Pack) {
         val n = try { p.split() } catch (e: Exception) { toast("Bölünemedi: ${e.message}"); return }
         tab = 1; open = null; render()
-        val kucuk = n.filter { it.stickers().size < Pack.MIN_STICKERS }.joinToString { it.name }
-        toast(if (kucuk.isEmpty()) "İki paket oluşturuldu" else "Oluşturuldu. En az 3 sticker gereken paket: $kucuk")
+        toast(if (n.size == 2) "İki paket oluşturuldu" else "Paket oluşturuldu")
     }
     fun push(p: Pack) {
-        toast("Paket hazırlanıyor…")
+        toast(if (p.stickers().size < Pack.WA_MIN) "WhatsApp en az ${Pack.WA_MIN} sticker istediği için eksikler mevcut stickerların kopyasıyla tamamlanıyor" else "Paket hazırlanıyor…")
         Thread {
             try { p.build() } catch (e: Exception) { runOnUiThread { toast("Paket hazırlanamadı: ${e.message}") }; return@Thread }
             runOnUiThread {
@@ -172,14 +229,14 @@ class MainActivity : Activity() {
         } catch (e: Exception) { runOnUiThread { toast("Dönüştürülemedi: ${e.message}") } }
         runOnUiThread { toast("Eklendi"); tab = 1; open = p; render() }
     }
-    fun convert(u: Uri, t: String, st: Long, en: Long) {
+    fun convert(u: Uri, t: String, st: Long, en: Long, z: Float = 1f, px: Float = 0f, py: Float = 0f) {
         val p = target ?: return
         toast("Dönüştürülüyor…")
         Thread {
             var fr: List<Bitmap>? = null; var ms = 100
             try {
-                if (t.startsWith("video/")) Maker.video(this, u, st, en)?.let { fr = it.first; ms = it.second }
-                else if (t == "image/gif") Maker.gif(this, u, st, en)?.let { fr = it.first; ms = it.second }
+                if (t.startsWith("video/")) Maker.video(this, u, st, en, z, px, py)?.let { fr = it.first; ms = it.second }
+                else if (t == "image/gif") Maker.gif(this, u, st, en, z, px, py)?.let { fr = it.first; ms = it.second }
             } catch (e: Exception) {}
             if ((fr?.size ?: 0) > 1) store(p, fr, ms, fr!![0])
             else runOnUiThread { startActivityForResult(Intent(this, EditorActivity::class.java).setData(u).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION), 3) }
@@ -187,19 +244,21 @@ class MainActivity : Activity() {
     }
     override fun onActivityResult(r: Int, c: Int, d: Intent?) {
         if (c != RESULT_OK) return
+        if (r == 5) { val ip = iconTarget ?: return; val iu = d?.data ?: return; saveIcon(ip, iu); return }
         val p = target ?: return
         if (r == 3) {
             val b = BitmapFactory.decodeFile(File(cacheDir, "out.png").path) ?: return
             Thread { store(p, null, 100, Maker.frame(b)) }.start(); return
         }
-        if (r == 4) { val u = pend ?: return; convert(u, pendT, d?.getLongExtra("s", 0L) ?: 0L, d?.getLongExtra("e", 0L) ?: 0L); return }
-        if (r != 1) return
-        val u = d?.data ?: return
+        if (r == 4) { val u = pend ?: return; convert(u, pendT, d?.getLongExtra("s", 0L) ?: 0L, d?.getLongExtra("e", 0L) ?: 0L, d?.getFloatExtra("z", 1f) ?: 1f, d?.getFloatExtra("x", 0f) ?: 0f, d?.getFloatExtra("y", 0f) ?: 0f); return }
+        if (r != 1 && r != 6) return
+        // r == 6: çevrimiçi aramadan inen GIF (uygulama önbelleğindeki dosya yolu)
+        val u = (if (r == 6) d?.getStringExtra("path")?.let { Uri.fromFile(File(it)) } else d?.data) ?: return
         if (p.stickers().size >= Pack.MAX_STICKERS) { toast("Paket dolu (${Pack.MAX_STICKERS})"); return }
-        val t = contentResolver.getType(u) ?: ""
+        val t = if (r == 6) "image/gif" else (contentResolver.getType(u) ?: "")
         if (t.startsWith("video/") || t == "image/gif") {
             val dur = try { Maker.duration(this, u, t) } catch (e: Exception) { 0L }
-            if (dur > 3000) { pend = u; pendT = t; startActivityForResult(Intent(this, TrimActivity::class.java).setData(u).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION).putExtra("t", t).putExtra("d", dur), 4); return }
+            if (dur > 0) { pend = u; pendT = t; startActivityForResult(Intent(this, TrimActivity::class.java).setData(u).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION).putExtra("t", t).putExtra("d", dur), 4); return }
             convert(u, t, 0L, dur)
         } else convert(u, t, 0L, 0L)
     }

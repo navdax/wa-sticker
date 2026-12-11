@@ -30,6 +30,7 @@
         </activity>
         <activity android:name=".EditorActivity" />
         <activity android:name=".TrimActivity" />
+        <activity android:name=".GifSearchActivity" />
 
         <provider
             android:name=".StickerProvider"

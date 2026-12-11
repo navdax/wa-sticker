@@ -11,7 +11,8 @@ class Pack(val c: Context, val id: String) {
         const val AUTH = "com.example.stickeratolyesi.stickercontentprovider"
         private val LOCK = Any()
         // WhatsApp sınırları
-        const val MIN_STICKERS = 3
+        const val MIN_STICKERS = 1   // uygulamanın alt sınırı
+        const val WA_MIN = 3         // WhatsApp'ın istediği alt sınır; eksikler kopyalarla tamamlanır
         const val MAX_STICKERS = 30
         const val STATIC_LIMIT = 100 * 1024L
         const val ANIM_LIMIT = 500 * 1024L
@@ -35,6 +36,20 @@ class Pack(val c: Context, val id: String) {
         get() = sp.getString("${id}_a", "Ben")!!
         set(v) { sp.edit().putString("${id}_a", v.trim().ifEmpty { "Ben" }).apply() }
     val version: String get() = sp.getInt("${id}_v", 1).toString()
+    /** Paket ikonu seçimi: "" (otomatik, ilk sticker), "custom" (icon.png) ya da bir sticker dosya adı. */
+    var iconChoice: String
+        get() = sp.getString("${id}_ic", "")!!
+        set(v) { sp.edit().putString("${id}_ic", v).apply() }
+    val iconFile: File get() = File(d, "icon.png")
+    /** Paket ikonu olarak kullanılacak kaynak dosya (seçim geçersizse ilk sticker). */
+    fun iconSourceFile(): File? {
+        val src = stickers()
+        if (src.isEmpty()) return null
+        val ch = iconChoice
+        if (ch == "custom" && iconFile.exists()) return iconFile
+        src.firstOrNull { it.name == ch }?.let { return it }
+        return src.first()
+    }
     fun bump() { sp.edit().putInt("${id}_v", sp.getInt("${id}_v", 1) + 1).apply() }
     fun stickers(): List<File> = (d.listFiles { f -> f.name.endsWith(".webp") } ?: emptyArray()).sortedBy { it.name }
     fun emojis(f: File): String {
@@ -54,6 +69,17 @@ class Pack(val c: Context, val id: String) {
     /** Hem hareketli hem statik sticker içeriyor mu? */
     val mixed: Boolean get() = stickers().let { l -> l.any { isAnim(it) } && l.any { !isAnim(it) } }
     fun delete() { d.deleteRecursively() }
+
+    /** WhatsApp'a gidecek (dosya adı, kaynak) listesi. 3'ten az sticker varsa mevcutlar kopyalanarak 3'e tamamlanır. */
+    fun exportItems(): List<Pair<String, File>> {
+        val src = stickers()
+        if (src.isEmpty()) return emptyList()
+        val items = ArrayList<Pair<String, File>>()
+        src.forEach { items.add(it.name to it) }
+        var i = 0
+        while (items.size < WA_MIN) { val f = src[i % src.size]; items.add("kopya${i}_${f.name}" to f); i++ }
+        return items
+    }
 
     /** Karma paketi ikiye böler: "<ad> (Hareketli)" ve "<ad> (Statik)". Orijinal paket korunur. */
     fun split(): List<Pack> {
@@ -84,15 +110,15 @@ class Pack(val c: Context, val id: String) {
     fun build() {
         synchronized(LOCK) {
             val src = stickers()
-            if (src.size < MIN_STICKERS) throw IllegalStateException("En az $MIN_STICKERS sticker gerekli")
+            if (src.size < MIN_STICKERS) throw IllegalStateException("Pakette en az bir sticker olmalı")
             if (src.size > MAX_STICKERS) throw IllegalStateException("En fazla $MAX_STICKERS sticker olabilir")
             out.deleteRecursively(); out.mkdirs()
             val an = animated
-            for (f in src) File(out, f.name).writeBytes(if (an && !isAnim(f)) Media.staticToAnim(f) else f.readBytes())
+            for ((name, f) in exportItems()) File(out, name).writeBytes(if (an && !isAnim(f)) Media.staticToAnim(f) else f.readBytes())
             val limit = if (an) ANIM_LIMIT else STATIC_LIMIT
             for (f in out.listFiles { x -> x.name.endsWith(".webp") } ?: emptyArray())
                 if (f.length() > limit) throw IllegalStateException("Bir sticker çok büyük (${f.length() / 1024} KB, sınır ${limit / 1024} KB)")
-            val b = ImageDecoder.decodeBitmap(ImageDecoder.createSource(src.first())) { x, _, _ -> x.allocator = ImageDecoder.ALLOCATOR_SOFTWARE }
+            val b = ImageDecoder.decodeBitmap(ImageDecoder.createSource(iconSourceFile() ?: src.first())) { x, _, _ -> x.allocator = ImageDecoder.ALLOCATOR_SOFTWARE }
             val tray = File(out, "tray.png")
             FileOutputStream(tray).use { Bitmap.createScaledBitmap(b, 96, 96, true).compress(Bitmap.CompressFormat.PNG, 100, it) }
             if (tray.length() > TRAY_LIMIT) throw IllegalStateException("Paket ikonu çok büyük")

@@ -6,10 +6,13 @@ import android.net.Uri
 import java.io.ByteArrayOutputStream
 
 object Maker {
-    fun frame(src: Bitmap): Bitmap {
+    /** Görseli 512x512 tuvale sığdırır. zoom: yakınlaştırma (1 = sığdır), px/py: tuval boyutuna oranla kaydırma. */
+    fun frame(src: Bitmap, zoom: Float = 1f, px: Float = 0f, py: Float = 0f): Bitmap {
         val b = Bitmap.createBitmap(512, 512, Bitmap.Config.ARGB_8888)
-        val s = minOf(512f / src.width, 512f / src.height); val w = src.width * s; val h = src.height * s
-        Canvas(b).drawBitmap(src, null, RectF((512 - w) / 2, (512 - h) / 2, (512 + w) / 2, (512 + h) / 2), Paint(Paint.FILTER_BITMAP_FLAG))
+        val s = minOf(512f / src.width, 512f / src.height) * zoom
+        val w = src.width * s; val h = src.height * s
+        val cx = 256f + px * 512f; val cy = 256f + py * 512f
+        Canvas(b).drawBitmap(src, null, RectF(cx - w / 2, cy - h / 2, cx + w / 2, cy + h / 2), Paint(Paint.FILTER_BITMAP_FLAG))
         return b
     }
     private fun webp(b: Bitmap, q: Int): ByteArray {
@@ -35,21 +38,21 @@ object Maker {
         val b = r.getFrameAtTime(ms * 1000, MediaMetadataRetriever.OPTION_CLOSEST); r.release(); return b
     }
     /** GIF -> kareler (100 ms aralık), seçilen [st, en) aralığı, en fazla 8 sn */
-    fun gif(c: Context, u: Uri, st: Long, en: Long): Pair<List<Bitmap>, Int>? {
+    fun gif(c: Context, u: Uri, st: Long, en: Long, z: Float = 1f, px: Float = 0f, py: Float = 0f): Pair<List<Bitmap>, Int>? {
         val m = c.contentResolver.openInputStream(u)?.use { Movie.decodeStream(it) } ?: return null
         if (m.duration() <= 0 || m.width() <= 0) return null
         val cap = minOf(en, m.duration().toLong(), st + 8000); val l = ArrayList<Bitmap>(); var t = st
         while (t < cap) {
             val b = Bitmap.createBitmap(m.width(), m.height(), Bitmap.Config.ARGB_8888)
-            m.setTime(t.toInt()); m.draw(Canvas(b), 0f, 0f); l.add(frame(b)); t += 100
+            m.setTime(t.toInt()); m.draw(Canvas(b), 0f, 0f); l.add(frame(b, z, px, py)); t += 100
         }
         return if (l.isEmpty()) null else l to 100
     }
     /** Video -> kareler (125 ms aralık), seçilen [st, en) aralığı, en fazla 8 sn */
-    fun video(c: Context, u: Uri, st: Long, en: Long): Pair<List<Bitmap>, Int>? {
+    fun video(c: Context, u: Uri, st: Long, en: Long, z: Float = 1f, px: Float = 0f, py: Float = 0f): Pair<List<Bitmap>, Int>? {
         val r = MediaMetadataRetriever(); r.setDataSource(c, u)
         val cap = minOf(en, st + 8000); val l = ArrayList<Bitmap>(); var t = st
-        while (t < cap) { r.getFrameAtTime(t * 1000, MediaMetadataRetriever.OPTION_CLOSEST)?.let { l.add(frame(it)) }; t += 125 }
+        while (t < cap) { r.getFrameAtTime(t * 1000, MediaMetadataRetriever.OPTION_CLOSEST)?.let { l.add(frame(it, z, px, py)) }; t += 125 }
         r.release()
         return if (l.isEmpty()) null else l to 125
     }

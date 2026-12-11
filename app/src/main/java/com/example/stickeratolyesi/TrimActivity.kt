@@ -12,18 +12,22 @@ import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
 import android.view.Gravity
+import android.view.MotionEvent
+import android.view.ScaleGestureDetector
+import android.view.View
 import android.widget.FrameLayout
 import android.widget.HorizontalScrollView
 import android.widget.ImageView
 import android.widget.LinearLayout
+import android.widget.SeekBar
 import android.widget.TextView
 import android.widget.Toast
 import android.widget.VideoView
 
 /**
  * Video/GIF bölüm seçici.
- * Önizleme, seçilen aralığı gerçek hızında döngüde oynatır (video: VideoView, GIF: Movie).
- * Tutamacı sürüklerken o anın karesi gösterilir; bırakınca seçilen bölüm baştan oynar.
+ * Önizleme kare, stickerın gerçek görünümüdür: seçilen aralık gerçek hızında döngüde oynar.
+ * Önizlemede sürükleyerek konumlandırabilir, kaydırıcı ya da iki parmakla yakınlaştırabilirsin.
  */
 class TrimActivity : Activity() {
     private lateinit var u: Uri
@@ -34,6 +38,10 @@ class TrimActivity : Activity() {
     private lateinit var info: TextView
     private lateinit var strip: LinearLayout
     private lateinit var box: FrameLayout
+    private lateinit var inner: FrameLayout
+    private lateinit var zoomBar: SeekBar
+    private lateinit var zoomLbl: TextView
+    private var content: View? = null
     private var video: VideoView? = null
     private var mp: MediaPlayer? = null
     private var movie: Movie? = null
@@ -42,6 +50,9 @@ class TrimActivity : Activity() {
     private var playing = false
     private var t0 = 0L
     private var gen = 0
+    private var zoom = 1f
+    private var panX = 0f
+    private var panY = 0f
     private val h = Handler(Looper.getMainLooper())
 
     private val tick = object : Runnable {
@@ -62,17 +73,44 @@ class TrimActivity : Activity() {
             orientation = LinearLayout.VERTICAL; setBackgroundColor(Ui.BG)
             setPadding(Ui.dp(this@TrimActivity, 16), Ui.dp(this@TrimActivity, 40), Ui.dp(this@TrimActivity, 16), Ui.dp(this@TrimActivity, 16))
         }
-        root.addView(Ui.label(this, "Bölüm seç", 22f, true))
-        root.addView(Ui.label(this, "Tutamaçları sürükle (en fazla 8 sn). Önizleme yalnızca seçtiğin bölümü döngüde oynatır.", 13f, false, Ui.MUT))
-        root.addView(Ui.gap(this, 10))
+        root.addView(Ui.label(this, "Bölüm ve boyut", 22f, true))
+        root.addView(Ui.label(this, "Alttaki tutamaçlarla bölümü seç (en fazla 8 sn). Önizlemede sürükle: konumlandır · iki parmak ya da kaydırıcı: büyüt.", 12f, false, Ui.MUT))
+        root.addView(Ui.gap(this, 8))
 
-        box = FrameLayout(this).apply { background = Ui.bg(this@TrimActivity, 0xFFEAEFE9.toInt(), 16); clipToOutline = true }
+        box = FrameLayout(this)
         root.addView(box, LinearLayout.LayoutParams(-1, 0, 1f))
-        info = Ui.label(this, "", 14f, true, Ui.G).apply { setPadding(0, Ui.dp(this@TrimActivity, 10), 0, Ui.dp(this@TrimActivity, 6)) }
-        root.addView(info)
+        inner = FrameLayout(this).apply {
+            background = Ui.bg(this@TrimActivity, 0xFFEAEFE9.toInt(), 16); clipToOutline = true; clipChildren = true
+        }
+        box.addView(inner, FrameLayout.LayoutParams(100, 100, Gravity.CENTER))
+        box.addOnLayoutChangeListener { _, l, tp, r, b, _, _, _, _ ->
+            val side = minOf(r - l, b - tp)
+            val lp = inner.layoutParams
+            if (side > 0 && (lp.width != side || lp.height != side)) { lp.width = side; lp.height = side; inner.layoutParams = lp }
+        }
+        inner.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ -> applyTransform() }
 
+        val zr = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
+        zoomLbl = Ui.label(this, "Büyüt: 100%", 13f, true).apply {
+            setOnClickListener { zoom = 1f; panX = 0f; panY = 0f; zoomBar.progress = 0; applyTransform() }
+        }
+        zoomBar = SeekBar(this).apply { max = 300; progress = 0 }
+        zoomBar.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+            override fun onProgressChanged(sb: SeekBar?, p: Int, fromUser: Boolean) {
+                if (fromUser) { zoom = 1f + p / 100f; applyTransform() }
+            }
+            override fun onStartTrackingTouch(sb: SeekBar?) {}
+            override fun onStopTrackingTouch(sb: SeekBar?) {}
+        })
+        zr.addView(zoomLbl, LinearLayout.LayoutParams(Ui.dp(this, 100), -2))
+        zr.addView(zoomBar, LinearLayout.LayoutParams(0, -2, 1f))
+        root.addView(zr)
+        setupGestures()
+
+        info = Ui.label(this, "", 14f, true, Ui.G).apply { setPadding(0, Ui.dp(this@TrimActivity, 6), 0, Ui.dp(this@TrimActivity, 4)) }
+        root.addView(info)
         strip = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-        root.addView(HorizontalScrollView(this).apply { addView(strip); isHorizontalScrollBarEnabled = false }, LinearLayout.LayoutParams(-1, Ui.dp(this, 64)))
+        root.addView(HorizontalScrollView(this).apply { addView(strip); isHorizontalScrollBarEnabled = false }, LinearLayout.LayoutParams(-1, Ui.dp(this, 56)))
 
         bar = RangeBar(this, dur)
         root.addView(bar, LinearLayout.LayoutParams(-1, -2))
@@ -81,7 +119,11 @@ class TrimActivity : Activity() {
 
         root.addView(Ui.row(this,
             Ui.btn(this, "Vazgeç", false) { setResult(RESULT_CANCELED); finish() },
-            Ui.btn(this, "Tamam") { setResult(RESULT_OK, Intent().putExtra("s", bar.start).putExtra("e", bar.end)); finish() }))
+            Ui.btn(this, "Tamam") {
+                setResult(RESULT_OK, Intent().putExtra("s", bar.start).putExtra("e", bar.end)
+                    .putExtra("z", zoom).putExtra("x", panX).putExtra("y", panY))
+                finish()
+            }))
         setContentView(root)
         info.text = span(bar.start, bar.end)
         setupPlayer()
@@ -94,6 +136,42 @@ class TrimActivity : Activity() {
         return "Seçilen süre: $sec sn  (${a / 1000}.${(a % 1000) / 100} – ${b / 1000}.${(b % 1000) / 100} sn)"
     }
 
+    // ---- Yakınlaştırma / konumlandırma
+    private fun applyTransform() {
+        zoomLbl.text = "Büyüt: ${(zoom * 100).toInt()}%"
+        val c = content ?: return
+        c.scaleX = zoom; c.scaleY = zoom
+        c.translationX = panX * inner.width; c.translationY = panY * inner.height
+    }
+
+    private fun setupGestures() {
+        val sgd = ScaleGestureDetector(this, object : ScaleGestureDetector.SimpleOnScaleGestureListener() {
+            override fun onScale(d: ScaleGestureDetector): Boolean {
+                zoom = (zoom * d.scaleFactor).coerceIn(1f, 4f)
+                zoomBar.progress = ((zoom - 1f) * 100).toInt()
+                applyTransform(); return true
+            }
+        })
+        var lx = Float.NaN; var ly = Float.NaN
+        inner.setOnTouchListener { v, e ->
+            sgd.onTouchEvent(e)
+            if (sgd.isInProgress || e.pointerCount > 1) { lx = Float.NaN; ly = Float.NaN }
+            else when (e.actionMasked) {
+                MotionEvent.ACTION_DOWN -> { lx = e.x; ly = e.y }
+                MotionEvent.ACTION_MOVE -> {
+                    if (lx.isNaN()) { lx = e.x; ly = e.y }
+                    else {
+                        panX = (panX + (e.x - lx) / v.width).coerceIn(-1.5f, 1.5f)
+                        panY = (panY + (e.y - ly) / v.height).coerceIn(-1.5f, 1.5f)
+                        lx = e.x; ly = e.y; applyTransform()
+                    }
+                }
+                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> { lx = Float.NaN; ly = Float.NaN }
+            }
+            true
+        }
+    }
+
     // ---- Oynatıcı kurulumu
     private fun setupPlayer() {
         if (isGif) {
@@ -101,15 +179,15 @@ class TrimActivity : Activity() {
             val m = movie
             if (m == null || m.width() <= 0 || m.duration() <= 0) { Toast.makeText(this, "GIF açılamadı", Toast.LENGTH_LONG).show(); finish(); return }
             val iv = ImageView(this).apply { scaleType = ImageView.ScaleType.FIT_CENTER }
-            gifView = iv
-            box.addView(iv, FrameLayout.LayoutParams(-1, -1))
+            gifView = iv; content = iv
+            inner.addView(iv, FrameLayout.LayoutParams(-1, -1))
             val k = minOf(1f, 480f / m.width())
             gifBmp = Bitmap.createBitmap(maxOf(1, (m.width() * k).toInt()), maxOf(1, (m.height() * k).toInt()), Bitmap.Config.ARGB_8888)
             t0 = SystemClock.uptimeMillis(); playing = true
         } else {
             val vv = VideoView(this)
-            video = vv
-            box.addView(vv, FrameLayout.LayoutParams(-1, -1, Gravity.CENTER))
+            video = vv; content = vv
+            inner.addView(vv, FrameLayout.LayoutParams(-1, -1, Gravity.CENTER))
             vv.setOnPreparedListener { p ->
                 mp = p; p.setVolume(0f, 0f)
                 p.seekTo(bar.start, MediaPlayer.SEEK_CLOSEST)
@@ -167,7 +245,7 @@ class TrimActivity : Activity() {
                 strip.removeAllViews()
                 for (b in fr.take(8)) {
                     strip.addView(ImageView(this).apply { setImageBitmap(b); scaleType = ImageView.ScaleType.CENTER_CROP },
-                        LinearLayout.LayoutParams(Ui.dp(this, 64), Ui.dp(this, 64)).apply { rightMargin = Ui.dp(this@TrimActivity, 4) })
+                        LinearLayout.LayoutParams(Ui.dp(this, 56), Ui.dp(this, 56)).apply { rightMargin = Ui.dp(this@TrimActivity, 4) })
                 }
             }
         }.start()

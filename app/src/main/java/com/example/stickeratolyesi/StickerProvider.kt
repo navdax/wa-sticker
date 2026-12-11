@@ -28,7 +28,7 @@ class StickerProvider : ContentProvider() {
                 val id = u.lastPathSegment!!; if (!safe(id)) return null
                 val pk = Pack(ctx, id)
                 MatrixCursor(arrayOf("sticker_file_name", "sticker_emoji", "sticker_accessibility_text")).apply {
-                    pk.stickers().forEach { addRow(arrayOf<Any>(it.name, pk.emojis(it), "sticker")) }
+                    pk.exportItems().forEach { (name, f) -> addRow(arrayOf<Any>(name, pk.emojis(f), "sticker")) }
                 }
             }
             else -> null

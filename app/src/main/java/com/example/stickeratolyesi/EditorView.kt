@@ -2,23 +2,25 @@ package com.example.stickeratolyesi
 import android.content.Context
 import android.graphics.*
 import android.view.MotionEvent
+import android.view.ScaleGestureDetector
 import android.view.View
 import kotlin.math.cos
-import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.sin
 
 /**
- * 512x512'lik sticker tuvali: kesme (serbest çizim), otomatik arka plan sonucu, yazılar ve kenarlık.
- * Tüm koordinatlar 512x512 tuval koordinatlarıdır.
+ * 512x512'lik sticker tuvali: görseli taşıma/yakınlaştırma, kesme (serbest çizim), otomatik arka plan sonucu,
+ * yazılar ve kenarlık. Tüm koordinatlar 512x512 tuval koordinatlarıdır.
  */
 class EditorView(c: Context) : View(c) {
     class TextItem(var text: String, var x: Float, var y: Float, var size: Float, var color: Int)
-    private class Snap(val b: Bitmap, val t: List<TextItem>, val border: Int)
+    private class Snap(val b: Bitmap, val t: List<TextItem>, val border: Int, val z: Float, val x: Float, val y: Float)
 
     companion object {
         const val S = 512
         val BORDERS = intArrayOf(0, 8, 16, 26)
+        const val ZMIN = 0.3f
+        const val ZMAX = 4f
     }
 
     var base: Bitmap = Bitmap.createBitmap(S, S, Bitmap.Config.ARGB_8888)
@@ -26,9 +28,16 @@ class EditorView(c: Context) : View(c) {
     val texts = ArrayList<TextItem>()
     var borderIdx = 0
         private set
+    val zoom: Float get() = bz
     var lasso = false
     var onTextTap: ((TextItem) -> Unit)? = null
     var onLassoDone: (() -> Unit)? = null
+    var onZoomChanged: ((Float) -> Unit)? = null
+
+    // Görselin tuvaldeki dönüşümü: merkez etrafında bz kat büyütme, sonra (bx, by) kaydırma
+    private var bz = 1f
+    private var bx = 0f
+    private var by = 0f
 
     private val undo = ArrayList<Snap>()
     private var cache: Bitmap? = null
@@ -49,18 +58,43 @@ class EditorView(c: Context) : View(c) {
     private var drawing = false
     private var sel: TextItem? = null
     private var dx = 0f; private var dy = 0f; private var moved = false
+    private var panning = false; private var panMoved = false
+    private var lx = 0f; private var ly = 0f
+
+    private val sgd = ScaleGestureDetector(c, object : ScaleGestureDetector.SimpleOnScaleGestureListener() {
+        override fun onScaleBegin(d: ScaleGestureDetector): Boolean { push(); return true }
+        override fun onScale(d: ScaleGestureDetector): Boolean {
+            bz = (bz * d.scaleFactor).coerceIn(ZMIN, ZMAX); changed(); onZoomChanged?.invoke(bz); return true
+        }
+    })
 
     // ---- Durum
-    private fun snap() = Snap(base, texts.map { TextItem(it.text, it.x, it.y, it.size, it.color) }, borderIdx)
+    private fun snap() = Snap(base, texts.map { TextItem(it.text, it.x, it.y, it.size, it.color) }, borderIdx, bz, bx, by)
     private fun push() { undo.add(snap()); if (undo.size > 20) undo.removeAt(0) }
     private fun changed() { cache = null; invalidate() }
 
     fun undo(): Boolean {
         val s = undo.removeLastOrNull() ?: return false
-        base = s.b; texts.clear(); texts.addAll(s.t); borderIdx = s.border; changed(); return true
+        base = s.b; texts.clear(); texts.addAll(s.t); borderIdx = s.border; bz = s.z; bx = s.x; by = s.y
+        changed(); onZoomChanged?.invoke(bz); return true
     }
-    fun setInitial(b: Bitmap) { base = b; undo.clear(); texts.clear(); borderIdx = 0; changed() }
-    fun applySegment(b: Bitmap) { push(); base = autoCrop(b); changed() }
+    fun setInitial(b: Bitmap) {
+        base = b; undo.clear(); texts.clear(); borderIdx = 0; bz = 1f; bx = 0f; by = 0f
+        changed(); onZoomChanged?.invoke(bz)
+    }
+    /** Kaydırıcıyla yakınlaştırmadan önce çağrılır (geri alınabilsin diye). */
+    fun beginTransform() { push() }
+    fun setZoom(z: Float) { bz = z.coerceIn(ZMIN, ZMAX); changed() }
+    /** Taşıma/yakınlaştırmayı görsele işler; kesme ve arka plan silme işlemlerinden önce gerekir. */
+    fun bake() {
+        if (bz == 1f && bx == 0f && by == 0f) return
+        val o = Bitmap.createBitmap(S, S, Bitmap.Config.ARGB_8888)
+        val cv = Canvas(o); cv.translate(bx, by); cv.scale(bz, bz, S / 2f, S / 2f); cv.drawBitmap(base, 0f, 0f, bmpPaint)
+        base = o; bz = 1f; bx = 0f; by = 0f; changed(); onZoomChanged?.invoke(bz)
+    }
+    fun applySegment(b: Bitmap) {
+        push(); base = autoCrop(b); bz = 1f; bx = 0f; by = 0f; changed(); onZoomChanged?.invoke(bz)
+    }
     fun cycleBorder(): Int { push(); borderIdx = (borderIdx + 1) % BORDERS.size; changed(); return borderIdx }
     fun addText(s: String, size: Float, color: Int) { push(); texts.add(TextItem(s, S / 2f, S / 2f, size, color)); changed() }
     fun updateText(t: TextItem, s: String, size: Float, color: Int) { push(); t.text = s; t.size = size; t.color = color; changed() }
@@ -88,7 +122,9 @@ class EditorView(c: Context) : View(c) {
     private fun compose(quality: Boolean): Bitmap {
         val layer = Bitmap.createBitmap(S, S, Bitmap.Config.ARGB_8888)
         val lc = Canvas(layer)
-        lc.drawBitmap(base, 0f, 0f, null)
+        lc.save(); lc.translate(bx, by); lc.scale(bz, bz, S / 2f, S / 2f)
+        lc.drawBitmap(base, 0f, 0f, bmpPaint)
+        lc.restore()
         for (t in texts) drawText(lc, t)
         val r = BORDERS[borderIdx].toFloat()
         if (r <= 0f) return layer
@@ -140,17 +176,29 @@ class EditorView(c: Context) : View(c) {
     }
 
     override fun onTouchEvent(e: MotionEvent): Boolean {
+        if (!lasso) {
+            sgd.onTouchEvent(e)
+            if (sgd.isInProgress || e.pointerCount > 1) { panning = false; sel = null; return true }
+        }
         val cx = (e.x - ox) / sc; val cy = (e.y - oy) / sc
         when (e.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
                 parent?.requestDisallowInterceptTouchEvent(true)
                 if (lasso) { path.reset(); path.moveTo(e.x, e.y); drawing = true }
-                else { sel = texts.lastOrNull { hit(it, cx, cy) }; sel?.let { dx = it.x - cx; dy = it.y - cy }; moved = false }
+                else {
+                    sel = texts.lastOrNull { hit(it, cx, cy) }
+                    val s = sel
+                    if (s != null) { dx = s.x - cx; dy = s.y - cy; moved = false; panning = false }
+                    else { panning = true; panMoved = false; lx = e.x; ly = e.y }
+                }
                 return true
             }
             MotionEvent.ACTION_MOVE -> {
                 if (lasso && drawing) { path.lineTo(e.x, e.y); invalidate() }
-                else sel?.let {
+                else if (panning) {
+                    if (!panMoved) { push(); panMoved = true }
+                    bx += (e.x - lx) / sc; by += (e.y - ly) / sc; lx = e.x; ly = e.y; changed()
+                } else sel?.let {
                     if (!moved) { push(); moved = true }
                     it.x = cx + dx; it.y = cy + dy; cache = null; invalidate()
                 }
@@ -158,7 +206,11 @@ class EditorView(c: Context) : View(c) {
             }
             MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
                 if (lasso && drawing) { drawing = false; applyLasso() }
-                else { val s = sel; if (s != null && !moved && e.actionMasked == MotionEvent.ACTION_UP) onTextTap?.invoke(s); sel = null }
+                else {
+                    val s = sel
+                    if (s != null && !moved && e.actionMasked == MotionEvent.ACTION_UP) onTextTap?.invoke(s)
+                    sel = null; panning = false
+                }
                 return true
             }
         }
@@ -171,7 +223,7 @@ class EditorView(c: Context) : View(c) {
         val p = Path()
         path.transform(Matrix().apply { postTranslate(-ox, -oy); postScale(1f / sc, 1f / sc) }, p)
         p.close()
-        push()
+        push(); bake()
         val mask = Bitmap.createBitmap(S, S, Bitmap.Config.ARGB_8888)
         Canvas(mask).drawPath(p, Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL; color = Color.BLACK })
         val out = Bitmap.createBitmap(S, S, Bitmap.Config.ARGB_8888)
