@@ -11,13 +11,29 @@ android {
         applicationId = "com.example.stickeratolyesi"
         minSdk = 30
         targetSdk = 34
-        versionCode = 1
+        // Her derlemede artar; böylece yeni APK eskisinin üstüne güncelleme olarak kurulur
+        versionCode = System.getenv("GITHUB_RUN_NUMBER")?.toIntOrNull() ?: 1
         versionName = "1.0"
         // Vosk yerel kütüphanesi boyutu büyütür; yalnızca telefonlarda kullanılan mimariler
         ndk { abiFilters += listOf("arm64-v8a", "armeabi-v7a") }
     }
+    // Sabit imza anahtarı: Actions her derlemede yeni bir "debug" anahtarı üretirdi ve
+    // Android farklı imzalı APK'yı güncelleme olarak kabul etmezdi (paketler silinirdi).
+    signingConfigs {
+        create("sabit") {
+            storeFile = file("stickeratolyesi.jks")
+            storeType = "pkcs12"
+            storePassword = "JN9rAFdZg1APqism96f7"
+            keyAlias = "stickeratolyesi"
+            keyPassword = "JN9rAFdZg1APqism96f7"
+        }
+    }
     buildTypes {
-        release { isMinifyEnabled = false }
+        getByName("debug") { signingConfig = signingConfigs.getByName("sabit") }
+        release {
+            isMinifyEnabled = false
+            signingConfig = signingConfigs.getByName("sabit")
+        }
     }
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
