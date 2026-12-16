@@ -50,14 +50,17 @@ object Subtitler {
             override fun read(b: ByteArray, off: Int, len: Int): Int { val n = super.read(b, off, len); tick(n); return n }
         }
         val rootDir = root(c)
-        dir(c, l).deleteRecursively()
+        // Yarım kalmış önceki denemelerin artıklarını temizle (tamamlanmış modellere dokunma)
+        rootDir.listFiles()?.filter { it.isDirectory && !File(it, ".ok").exists() }?.forEach { it.deleteRecursively() }
+        val tmp = File(rootDir, ".tmp_${l.model}")
+        tmp.mkdirs()
         ZipInputStream(BufferedInputStream(counting as InputStream)).use { zin ->
             val buf = ByteArray(65536)
             var e = zin.nextEntry
             while (e != null) {
-                if (cancelled()) throw IOException("İptal edildi")
-                val out = File(rootDir, e.name)
-                if (!out.canonicalPath.startsWith(rootDir.canonicalPath + File.separator)) throw IOException("Geçersiz model arşivi")
+                if (cancelled()) { tmp.deleteRecursively(); throw IOException("İptal edildi") }
+                val out = File(tmp, e.name)
+                if (!out.canonicalPath.startsWith(tmp.canonicalPath + File.separator)) throw IOException("Geçersiz model arşivi")
                 if (e.isDirectory) out.mkdirs()
                 else {
                     out.parentFile?.mkdirs()
@@ -66,8 +69,26 @@ object Subtitler {
                 zin.closeEntry(); e = zin.nextEntry
             }
         }
-        if (!File(dir(c, l), "am").exists()) { dir(c, l).deleteRecursively(); throw IOException("Model dosyaları eksik") }
-        File(dir(c, l), ".ok").writeText("1")
+        // Model klasörünün adı ya da yeri değişebilir: arşivin içinde ara
+        val found = findModelRoot(tmp, 3)
+        if (found == null) {
+            val seen = tmp.walkTopDown().maxDepth(3).filter { it != tmp }.take(12).joinToString { it.relativeTo(tmp).path }
+            tmp.deleteRecursively()
+            throw IOException("Model dosyaları eksik (arşivde: $seen)")
+        }
+        val target = dir(c, l)
+        target.deleteRecursively()
+        if (!found.renameTo(target)) found.copyRecursively(target, true)
+        tmp.deleteRecursively()
+        File(target, ".ok").writeText("1")
+    }
+
+    /** Vosk modeli: am/final.mdl ya da conf/model.conf içeren klasör. */
+    private fun findModelRoot(d: File, depth: Int): File? {
+        if (File(d, "am/final.mdl").exists() || File(d, "conf/model.conf").exists()) return d
+        if (depth == 0) return null
+        d.listFiles()?.filter { it.isDirectory }?.forEach { sub -> findModelRoot(sub, depth - 1)?.let { return it } }
+        return null
     }
 
     /** Videonun [st, en) aralığındaki konuşmayı altyazı satırlarına çevirir (zamanlar videonun mutlak zamanı). */
