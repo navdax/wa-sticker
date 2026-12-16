@@ -49,10 +49,10 @@ object Maker {
         return if (l.isEmpty()) null else l to 100
     }
     /** Video -> kareler (125 ms aralık), seçilen [st, en) aralığı, en fazla 8 sn */
-    fun video(c: Context, u: Uri, st: Long, en: Long, z: Float = 1f, px: Float = 0f, py: Float = 0f): Pair<List<Bitmap>, Int>? {
+    fun video(c: Context, u: Uri, st: Long, en: Long, z: Float = 1f, px: Float = 0f, py: Float = 0f, subs: List<Cue> = emptyList()): Pair<List<Bitmap>, Int>? {
         val r = MediaMetadataRetriever(); r.setDataSource(c, u)
         val cap = minOf(en, st + 8000); val l = ArrayList<Bitmap>(); var t = st
-        while (t < cap) { r.getFrameAtTime(t * 1000, MediaMetadataRetriever.OPTION_CLOSEST)?.let { l.add(frame(it, z, px, py)) }; t += 125 }
+        while (t < cap) { r.getFrameAtTime(t * 1000, MediaMetadataRetriever.OPTION_CLOSEST)?.let { src -> val fb = frame(src, z, px, py); Captions.at(subs, t)?.let { cue -> Captions.draw(fb, cue.text) }; l.add(fb) }; t += 125 }
         r.release()
         return if (l.isEmpty()) null else l to 125
     }

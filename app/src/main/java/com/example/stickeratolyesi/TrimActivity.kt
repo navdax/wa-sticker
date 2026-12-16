@@ -1,24 +1,31 @@
 package com.example.stickeratolyesi
 import android.app.Activity
+import android.app.AlertDialog
 import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Movie
+import android.graphics.Typeface
 import android.media.MediaPlayer
 import android.net.Uri
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
+import android.util.TypedValue
 import android.view.Gravity
 import android.view.MotionEvent
 import android.view.ScaleGestureDetector
 import android.view.View
+import android.widget.Button
+import android.widget.EditText
 import android.widget.FrameLayout
 import android.widget.HorizontalScrollView
 import android.widget.ImageView
 import android.widget.LinearLayout
+import android.widget.ProgressBar
+import android.widget.ScrollView
 import android.widget.SeekBar
 import android.widget.TextView
 import android.widget.Toast
@@ -53,11 +60,17 @@ class TrimActivity : Activity() {
     private var zoom = 1f
     private var panX = 0f
     private var panY = 0f
+    private var cues: List<Cue> = emptyList()
+    private lateinit var capView: TextView
+    private lateinit var subBtn: Button
+    @Volatile private var cancelSubs = false
+    private val subLabel = "💬  Otomatik altyazı ekle"
     private val h = Handler(Looper.getMainLooper())
 
     private val tick = object : Runnable {
         override fun run() {
             if (playing) { if (isGif) playGif() else loopVideo() }
+            updateCaption()
             h.postDelayed(this, if (isGif) 33L else 40L)
         }
     }
@@ -88,7 +101,7 @@ class TrimActivity : Activity() {
             val lp = inner.layoutParams
             if (side > 0 && (lp.width != side || lp.height != side)) { lp.width = side; lp.height = side; inner.layoutParams = lp }
         }
-        inner.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ -> applyTransform() }
+        inner.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ -> applyTransform(); sizeCaption() }
 
         val zr = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
         zoomLbl = Ui.label(this, "Büyüt: 100%", 13f, true).apply {
@@ -106,6 +119,10 @@ class TrimActivity : Activity() {
         zr.addView(zoomBar, LinearLayout.LayoutParams(0, -2, 1f))
         root.addView(zr)
         setupGestures()
+        subBtn = Ui.btn(this, subLabel, false) { subtitleMenu() }
+        subBtn.layoutParams = LinearLayout.LayoutParams(-1, Ui.dp(this, 42)).apply { topMargin = Ui.dp(this@TrimActivity, 4) }
+        if (isGif) subBtn.visibility = View.GONE   // GIF'te ses yok
+        root.addView(subBtn)
 
         info = Ui.label(this, "", 14f, true, Ui.G).apply { setPadding(0, Ui.dp(this@TrimActivity, 6), 0, Ui.dp(this@TrimActivity, 4)) }
         root.addView(info)
@@ -121,12 +138,17 @@ class TrimActivity : Activity() {
             Ui.btn(this, "Vazgeç", false) { setResult(RESULT_CANCELED); finish() },
             Ui.btn(this, "Tamam") {
                 setResult(RESULT_OK, Intent().putExtra("s", bar.start).putExtra("e", bar.end)
-                    .putExtra("z", zoom).putExtra("x", panX).putExtra("y", panY))
+                    .putExtra("z", zoom).putExtra("x", panX).putExtra("y", panY).putExtra("subs", Captions.toJson(cues)))
                 finish()
             }))
         setContentView(root)
         info.text = span(bar.start, bar.end)
         setupPlayer()
+        capView = TextView(this).apply {
+            gravity = Gravity.CENTER; setTextColor(Color.WHITE); typeface = Typeface.DEFAULT_BOLD
+            setShadowLayer(6f, 0f, 0f, Color.BLACK); maxLines = 3; visibility = View.GONE
+        }
+        inner.addView(capView, FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM))
         loadStrip()
         h.post(tick)
     }
@@ -134,6 +156,98 @@ class TrimActivity : Activity() {
     private fun span(a: Long, b: Long): String {
         val sec = (b - a) / 100 / 10.0
         return "Seçilen süre: $sec sn  (${a / 1000}.${(a % 1000) / 100} – ${b / 1000}.${(b % 1000) / 100} sn)"
+    }
+
+    // ---- Otomatik altyazı
+    private fun toast(m: String) = Toast.makeText(this, m, Toast.LENGTH_LONG).show()
+    private fun fmt(ms: Long) = "${ms / 1000}.${(ms % 1000) / 100} sn"
+
+    private fun sizeCaption() {
+        if (!::capView.isInitialized || inner.height <= 0) return
+        capView.setTextSize(TypedValue.COMPLEX_UNIT_PX, inner.height * 38f / 512f)
+        capView.setPadding(inner.width / 32, 0, inner.width / 32, inner.height * 14 / 512)
+    }
+
+    /** Önizlemede o anki altyazı satırını gösterir (sticker'a yazılacak olanla aynı konum ve oran). */
+    private fun updateCaption() {
+        if (!::capView.isInitialized) return
+        val txt = if (cues.isEmpty() || isGif) "" else Captions.at(cues, (video?.currentPosition ?: 0).toLong())?.text ?: ""
+        if (capView.text.toString() != txt) capView.text = txt
+        val vis = if (txt.isEmpty()) View.GONE else View.VISIBLE
+        if (capView.visibility != vis) capView.visibility = vis
+    }
+
+    private fun refreshSubLabel() {
+        subBtn.text = if (cues.isEmpty()) subLabel else "💬  Altyazı: ${cues.size} satır (düzenle)"
+    }
+
+    private fun subtitleMenu() {
+        if (cues.isEmpty()) { chooseLang(); return }
+        AlertDialog.Builder(this).setTitle("Altyazı (${cues.size} satır)")
+            .setItems(arrayOf("Düzenle", "Yeniden oluştur", "Kaldır")) { _, i ->
+                when (i) {
+                    0 -> editCues()
+                    1 -> chooseLang()
+                    else -> { cues = emptyList(); refreshSubLabel() }
+                }
+            }.show()
+    }
+
+    private fun chooseLang() {
+        AlertDialog.Builder(this).setTitle("Videodaki konuşma dili")
+            .setItems(Subtitler.LANGS.map { it.label }.toTypedArray()) { _, i -> startSubs(Subtitler.LANGS[i]) }
+            .show()
+    }
+
+    /** Seçili bölümdeki konuşmayı yazıya çevirir. Dil modeli yoksa önce indirilir. */
+    private fun startSubs(l: Subtitler.Lang) {
+        cancelSubs = false
+        val tv = TextView(this).apply { setPadding(0, 0, 0, Ui.dp(this@TrimActivity, 12)) }
+        val pb = ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal).apply { max = 100; isIndeterminate = true }
+        val box = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(Ui.dp(this@TrimActivity, 24), Ui.dp(this@TrimActivity, 16), Ui.dp(this@TrimActivity, 24), 0)
+            addView(tv); addView(pb)
+        }
+        val dlg = AlertDialog.Builder(this).setTitle("Altyazı").setView(box).setCancelable(false)
+            .setNegativeButton("İptal") { _, _ -> cancelSubs = true }.create()
+        dlg.show()
+        val st = bar.start; val en = bar.end
+        Thread {
+            try {
+                if (!Subtitler.ready(this, l)) {
+                    runOnUiThread { tv.text = "${l.label} dil modeli indiriliyor (yaklaşık 40 MB, yalnızca bir kez)…"; pb.isIndeterminate = false }
+                    Subtitler.download(this, l, { cancelSubs }) { pct -> runOnUiThread { pb.progress = pct } }
+                }
+                runOnUiThread { tv.text = "Konuşma yazıya çevriliyor…"; pb.isIndeterminate = true }
+                val res = Subtitler.transcribe(this, l, u, st, en) { cancelSubs }
+                runOnUiThread {
+                    dlg.dismiss()
+                    if (res.isEmpty()) toast("Bu bölümde konuşma bulunamadı. Dili ve bölümü kontrol et.")
+                    else { cues = res; refreshSubLabel(); editCues() }
+                }
+            } catch (e: Throwable) {
+                runOnUiThread { dlg.dismiss(); if (!cancelSubs) toast("Altyazı oluşturulamadı: ${e.message}") }
+            }
+        }.start()
+    }
+
+    /** Satırları düzenle; boş bırakılan satır silinir. */
+    private fun editCues() {
+        val col = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(Ui.dp(this@TrimActivity, 16), Ui.dp(this@TrimActivity, 8), Ui.dp(this@TrimActivity, 16), 0) }
+        val fields = ArrayList<Pair<Cue, EditText>>()
+        for (c in cues) {
+            col.addView(Ui.label(this, "${fmt(c.start)} – ${fmt(c.end)}", 11f, false, Ui.MUT))
+            val et = EditText(this).apply { setText(c.text); maxLines = 3 }
+            col.addView(et); fields.add(c to et)
+        }
+        AlertDialog.Builder(this).setTitle("Altyazıyı düzenle")
+            .setView(ScrollView(this).apply { addView(col) })
+            .setPositiveButton("Tamam") { _, _ ->
+                cues = fields.mapNotNull { (c, et) -> val t2 = et.text.toString().trim(); if (t2.isEmpty()) null else Cue(c.start, c.end, t2) }
+                refreshSubLabel()
+            }
+            .setNegativeButton("Vazgeç", null).show()
     }
 
     // ---- Yakınlaştırma / konumlandırma

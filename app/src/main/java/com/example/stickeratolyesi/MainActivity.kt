@@ -229,13 +229,13 @@ class MainActivity : Activity() {
         } catch (e: Exception) { runOnUiThread { toast("Dönüştürülemedi: ${e.message}") } }
         runOnUiThread { toast("Eklendi"); tab = 1; open = p; render() }
     }
-    fun convert(u: Uri, t: String, st: Long, en: Long, z: Float = 1f, px: Float = 0f, py: Float = 0f) {
+    fun convert(u: Uri, t: String, st: Long, en: Long, z: Float = 1f, px: Float = 0f, py: Float = 0f, subs: List<Cue> = emptyList()) {
         val p = target ?: return
         toast("Dönüştürülüyor…")
         Thread {
             var fr: List<Bitmap>? = null; var ms = 100
             try {
-                if (t.startsWith("video/")) Maker.video(this, u, st, en, z, px, py)?.let { fr = it.first; ms = it.second }
+                if (t.startsWith("video/")) Maker.video(this, u, st, en, z, px, py, subs)?.let { fr = it.first; ms = it.second }
                 else if (t == "image/gif") Maker.gif(this, u, st, en, z, px, py)?.let { fr = it.first; ms = it.second }
             } catch (e: Exception) {}
             if ((fr?.size ?: 0) > 1) store(p, fr, ms, fr!![0])
@@ -250,7 +250,7 @@ class MainActivity : Activity() {
             val b = BitmapFactory.decodeFile(File(cacheDir, "out.png").path) ?: return
             Thread { store(p, null, 100, Maker.frame(b)) }.start(); return
         }
-        if (r == 4) { val u = pend ?: return; convert(u, pendT, d?.getLongExtra("s", 0L) ?: 0L, d?.getLongExtra("e", 0L) ?: 0L, d?.getFloatExtra("z", 1f) ?: 1f, d?.getFloatExtra("x", 0f) ?: 0f, d?.getFloatExtra("y", 0f) ?: 0f); return }
+        if (r == 4) { val u = pend ?: return; convert(u, pendT, d?.getLongExtra("s", 0L) ?: 0L, d?.getLongExtra("e", 0L) ?: 0L, d?.getFloatExtra("z", 1f) ?: 1f, d?.getFloatExtra("x", 0f) ?: 0f, d?.getFloatExtra("y", 0f) ?: 0f, Captions.fromJson(d?.getStringExtra("subs"))); return }
         if (r != 1 && r != 6) return
         // r == 6: çevrimiçi aramadan inen GIF (uygulama önbelleğindeki dosya yolu)
         val u = (if (r == 6) d?.getStringExtra("path")?.let { Uri.fromFile(File(it)) } else d?.data) ?: return
