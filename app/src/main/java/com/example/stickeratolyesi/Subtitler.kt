@@ -84,9 +84,13 @@ object Subtitler {
         File(target, ".ok").writeText("1")
     }
 
-    /** Vosk modeli: am/final.mdl ya da conf/model.conf içeren klasör. */
+    /**
+     * Vosk modeli klasörü. İki düzen vardır: yeni (am/final.mdl, conf/model.conf) ve eski
+     * (final.mdl ile mfcc.conf doğrudan klasörde; Türkçe küçük model böyledir). Vosk ikisini de açar.
+     */
     private fun findModelRoot(d: File, depth: Int): File? {
-        if (File(d, "am/final.mdl").exists() || File(d, "conf/model.conf").exists()) return d
+        if (File(d, "am/final.mdl").exists() || File(d, "conf/model.conf").exists() ||
+            (File(d, "final.mdl").exists() && File(d, "mfcc.conf").exists())) return d
         if (depth == 0) return null
         d.listFiles()?.filter { it.isDirectory }?.forEach { sub -> findModelRoot(sub, depth - 1)?.let { return it } }
         return null
