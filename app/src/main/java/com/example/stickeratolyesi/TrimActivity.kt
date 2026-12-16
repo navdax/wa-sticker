@@ -160,6 +160,15 @@ class TrimActivity : Activity() {
 
     // ---- Otomatik altyazı
     private fun toast(m: String) = Toast.makeText(this, m, Toast.LENGTH_LONG).show()
+    /** Uzun hata metinlerini kaydırılabilir ve seçilebilir bir pencerede gösterir. */
+    private fun showError(msg: String) {
+        val tv = TextView(this).apply {
+            text = msg; textSize = 13f; setTextIsSelectable(true)
+            setPadding(Ui.dp(this@TrimActivity, 20), Ui.dp(this@TrimActivity, 12), Ui.dp(this@TrimActivity, 20), 0)
+        }
+        AlertDialog.Builder(this).setTitle("Altyazı oluşturulamadı").setView(ScrollView(this).apply { addView(tv) })
+            .setPositiveButton("Tamam", null).show()
+    }
     private fun fmt(ms: Long) = "${ms / 1000}.${(ms % 1000) / 100} sn"
 
     private fun sizeCaption() {
@@ -227,7 +236,7 @@ class TrimActivity : Activity() {
                     else { cues = res; refreshSubLabel(); editCues() }
                 }
             } catch (e: Throwable) {
-                runOnUiThread { dlg.dismiss(); if (!cancelSubs) toast("Altyazı oluşturulamadı: ${e.message}") }
+                runOnUiThread { dlg.dismiss(); if (!cancelSubs) showError(e.message ?: e.toString()) }
             }
         }.start()
     }

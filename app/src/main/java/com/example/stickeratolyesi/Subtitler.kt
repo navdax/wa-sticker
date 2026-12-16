@@ -59,7 +59,7 @@ object Subtitler {
             var e = zin.nextEntry
             while (e != null) {
                 if (cancelled()) { tmp.deleteRecursively(); throw IOException("İptal edildi") }
-                val out = File(tmp, e.name)
+                val out = File(tmp, e.name.replace('\\', '/'))
                 if (!out.canonicalPath.startsWith(tmp.canonicalPath + File.separator)) throw IOException("Geçersiz model arşivi")
                 if (e.isDirectory) out.mkdirs()
                 else {
@@ -72,9 +72,10 @@ object Subtitler {
         // Model klasörünün adı ya da yeri değişebilir: arşivin içinde ara
         val found = findModelRoot(tmp, 3)
         if (found == null) {
-            val seen = tmp.walkTopDown().maxDepth(3).filter { it != tmp }.take(12).joinToString { it.relativeTo(tmp).path }
+            val seen = tmp.walkTopDown().maxDepth(4).filter { it != tmp }.take(40)
+                .joinToString("\n") { it.relativeTo(tmp).path + (if (it.isFile) "  (${it.length()} B)" else "/") }
             tmp.deleteRecursively()
-            throw IOException("Model dosyaları eksik (arşivde: $seen)")
+            throw IOException("Model dosyaları eksik. Arşivde bulunanlar:\n$seen")
         }
         val target = dir(c, l)
         target.deleteRecursively()
