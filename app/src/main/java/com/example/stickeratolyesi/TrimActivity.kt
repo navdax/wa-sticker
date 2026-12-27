@@ -65,6 +65,9 @@ class TrimActivity : Activity() {
     private lateinit var capView: TextView
     private lateinit var subBtn: Button
     private lateinit var sndBox: CheckBox
+    private lateinit var progress: ProgressBar
+    private lateinit var progressLbl: TextView
+    private var gifPos = 0L
     @Volatile private var cancelSubs = false
     private val subLabel = "💬  Otomatik altyazı ekle"
     private val h = Handler(Looper.getMainLooper())
@@ -73,6 +76,7 @@ class TrimActivity : Activity() {
         override fun run() {
             if (playing) { if (isGif) playGif() else loopVideo() }
             updateCaption()
+            updateProgress()
             h.postDelayed(this, if (isGif) 33L else 40L)
         }
     }
@@ -94,6 +98,14 @@ class TrimActivity : Activity() {
 
         box = FrameLayout(this)
         root.addView(box, LinearLayout.LayoutParams(-1, 0, 1f))
+        val pr = LinearLayout(this).apply { gravity = Gravity.CENTER_VERTICAL }
+        progress = ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal).apply {
+            max = 1000; progressTintList = android.content.res.ColorStateList.valueOf(Ui.G)
+        }
+        progressLbl = Ui.label(this, "", 12f, false, Ui.MUT).apply { gravity = Gravity.END }
+        pr.addView(progress, LinearLayout.LayoutParams(0, -2, 1f))
+        pr.addView(progressLbl, LinearLayout.LayoutParams(Ui.dp(this, 96), -2))
+        root.addView(pr)
         inner = FrameLayout(this).apply {
             background = Ui.bg(this@TrimActivity, 0xFFEAEFE9.toInt(), 16); clipToOutline = true; clipChildren = true
         }
@@ -216,35 +228,38 @@ class TrimActivity : Activity() {
             .show()
     }
 
-    /** Seçili bölümdeki konuşmayı yazıya çevirir. Dil modeli yoksa önce indirilir. */
+    private fun askKey(then: () -> Unit) {
+        val et = EditText(this).apply { hint = "gsk_..."; setText(Subtitler.key(this@TrimActivity)); setSingleLine() }
+        AlertDialog.Builder(this).setTitle("Groq API anahtarı")
+            .setMessage("Altyazı için ücretsiz bir anahtar gerekir:\nconsole.groq.com → giriş yap → API Keys → Create API Key.\n\nSeçtiğin bölümün sesi yazıya çevrilmek üzere Groq'a gönderilir.")
+            .setView(et)
+            .setPositiveButton("Kaydet") { _, _ -> Subtitler.setKey(this, et.text.toString()); if (Subtitler.key(this).isNotEmpty()) then() }
+            .setNegativeButton("Vazgeç", null).show()
+    }
+
     private fun startSubs(l: Subtitler.Lang) {
+        if (Subtitler.key(this).isEmpty()) { askKey { startSubs(l) }; return }
         cancelSubs = false
-        val tv = TextView(this).apply { setPadding(0, 0, 0, Ui.dp(this@TrimActivity, 12)) }
-        val pb = ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal).apply { max = 100; isIndeterminate = true }
-        val box = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(Ui.dp(this@TrimActivity, 24), Ui.dp(this@TrimActivity, 16), Ui.dp(this@TrimActivity, 24), 0)
-            addView(tv); addView(pb)
-        }
-        val dlg = AlertDialog.Builder(this).setTitle("Altyazı").setView(box).setCancelable(false)
+        val dlg = AlertDialog.Builder(this).setTitle("Altyazı").setMessage("Konuşma yazıya çevriliyor…").setCancelable(false)
             .setNegativeButton("İptal") { _, _ -> cancelSubs = true }.create()
         dlg.show()
         val st = bar.start; val en = bar.end
         Thread {
             try {
-                if (!Subtitler.ready(this, l)) {
-                    runOnUiThread { tv.text = "${l.label} dil modeli indiriliyor (yaklaşık 40 MB, yalnızca bir kez)…"; pb.isIndeterminate = false }
-                    Subtitler.download(this, l, { cancelSubs }) { pct -> runOnUiThread { pb.progress = pct } }
-                }
-                runOnUiThread { tv.text = "Konuşma yazıya çevriliyor…"; pb.isIndeterminate = true }
                 val res = Subtitler.transcribe(this, l, u, st, en) { cancelSubs }
                 runOnUiThread {
+                    if (cancelSubs || isFinishing) return@runOnUiThread
                     dlg.dismiss()
                     if (res.isEmpty()) toast("Bu bölümde konuşma bulunamadı. Dili ve bölümü kontrol et.")
                     else { cues = res; refreshSubLabel(); editCues() }
                 }
             } catch (e: Throwable) {
-                runOnUiThread { dlg.dismiss(); if (!cancelSubs) showError(e.message ?: e.toString()) }
+                runOnUiThread {
+                    if (cancelSubs || isFinishing) return@runOnUiThread
+                    dlg.dismiss()
+                    val m = e.message ?: e.toString()
+                    if (m.contains("401")) { Subtitler.setKey(this, ""); askKey { startSubs(l) } } else showError(m)
+                }
             }
         }.start()
     }
@@ -265,6 +280,17 @@ class TrimActivity : Activity() {
                 refreshSubLabel()
             }
             .setNegativeButton("Vazgeç", null).show()
+    }
+
+    /** Seçili bölümde oynatmanın neresinde olunduğunu gösterir. */
+    private fun updateProgress() {
+        if (!playing) return
+        val pos = if (isGif) gifPos else (video?.currentPosition ?: 0).toLong()
+        val len = maxOf(bar.end - bar.start, 1L)
+        val at = (pos - bar.start).coerceIn(0L, len)
+        progress.progress = (at * 1000 / len).toInt()
+        progressLbl.text = "${fmt(at).removeSuffix(" sn")} / ${fmt(len)}"
+        bar.playhead = bar.start + at
     }
 
     // ---- Yakınlaştırma / konumlandırma
@@ -348,13 +374,15 @@ class TrimActivity : Activity() {
 
     private fun playGif() {
         val len = maxOf(bar.end - bar.start, 1L)
-        renderGif(bar.start + (SystemClock.uptimeMillis() - t0) % len)
+        gifPos = bar.start + (SystemClock.uptimeMillis() - t0) % len
+        renderGif(gifPos)
     }
 
     // ---- Tutamaç etkileşimi
     private fun onDrag() {
         info.text = span(bar.start, bar.end)
         playing = false
+        bar.playhead = -1L
         val at = if (bar.drag == 1) bar.start else maxOf(bar.start, bar.end - 50)
         if (isGif) renderGif(at) else { video?.pause(); mp?.seekTo(at, MediaPlayer.SEEK_CLOSEST_SYNC) }
     }

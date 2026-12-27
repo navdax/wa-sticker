@@ -23,6 +23,7 @@ class MainActivity : Activity() {
 
     override fun onCreate(s: Bundle?) {
         super.onCreate(s)
+        Thread { File(filesDir, "vosk").deleteRecursively() }.start()   // eski altyazı modelleri artık kullanılmıyor
         val root = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setBackgroundColor(Ui.BG) }
         root.addView(Ui.label(this, "Sticker Atölyesi", 24f, true).apply { setPadding(dp(20), dp(44), dp(20), dp(8)) })
         body = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(16), dp(8), dp(16), dp(16)) }
