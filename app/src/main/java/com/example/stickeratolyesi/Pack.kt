@@ -122,7 +122,7 @@ class Pack(val c: Context, val id: String) {
                 val snd = soundFile(f)
                 if (!snd.exists()) continue
                 if (snd.length() > SoundMaker.MAX_BYTES) throw IllegalStateException("Bir stickerın sesi 256 KB sınırını aşıyor")
-                snd.copyTo(File(out, snd.name), true)
+                File(out, snd.name).writeBytes(OggOpus.repair(snd.readBytes()))   // eski sesleri de onarır
             }
             val limit = if (an) ANIM_LIMIT else STATIC_LIMIT
             for (f in out.listFiles { x -> x.name.endsWith(".webp") } ?: emptyArray())

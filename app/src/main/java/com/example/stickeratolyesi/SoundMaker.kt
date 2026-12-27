@@ -2,7 +2,6 @@ package com.example.stickeratolyesi
 import android.content.Context
 import android.media.MediaCodec
 import android.media.MediaFormat
-import android.media.MediaMuxer
 import android.net.Uri
 import java.io.ByteArrayOutputStream
 import java.io.File
@@ -14,10 +13,12 @@ import java.io.File
 object SoundMaker {
     private const val RATE = 24000
     const val MAX_BYTES = 256 * 1024L
+    /** WhatsApp sınırı 10 sn; kodlayıcı payı için biraz altında. */
+    const val MAX_MS = 9800L
 
-    /** Kaynağın [st, en) sesini out dosyasına yazar (en fazla 8 sn). Ses yoksa false. */
+    /** Kaynağın [st, en) sesini out dosyasına yazar (en fazla MAX_MS). Ses yoksa false. */
     fun make(c: Context, u: Uri, st: Long, en: Long, out: File): Boolean {
-        val end = minOf(en, st + 8000)
+        val end = minOf(en, st + MAX_MS)
         val pcm = ByteArrayOutputStream()
         if (AudioPcm.stream(c, u, st, end, { false }, RATE) { b, n -> pcm.write(b, 0, n) } < 0) return false
         var data = pcm.toByteArray()
@@ -34,15 +35,14 @@ object SoundMaker {
             setInteger(MediaFormat.KEY_MAX_INPUT_SIZE, 16384)
         }
         val enc = MediaCodec.createEncoderByType(MediaFormat.MIMETYPE_AUDIO_OPUS)
-        var mux: MediaMuxer? = null
+        val packets = ArrayList<ByteArray>()
+        var preSkip = 312
         try {
             enc.configure(fmt, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE)
             enc.start()
-            val m = MediaMuxer(out.path, MediaMuxer.OutputFormat.MUXER_OUTPUT_OGG)
-            mux = m
             val info = MediaCodec.BufferInfo()
-            var pos = 0; var inDone = false; var track = -1; var started = false
-            while (true) {
+            var pos = 0; var inDone = false; var idle = 0
+            while (idle < 500) {
                 if (!inDone) {
                     val i = enc.dequeueInputBuffer(10_000)
                     if (i >= 0) {
@@ -55,20 +55,28 @@ object SoundMaker {
                     }
                 }
                 val o = enc.dequeueOutputBuffer(info, 10_000)
-                if (o == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED) { track = m.addTrack(enc.outputFormat); m.start(); started = true }
-                else if (o >= 0) {
-                    if (started && info.size > 0 && info.flags and MediaCodec.BUFFER_FLAG_CODEC_CONFIG == 0)
-                        m.writeSampleData(track, enc.getOutputBuffer(o)!!, info)
+                if (o == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED) {
+                    val h = enc.outputFormat.getByteBuffer("csd-0")?.duplicate()
+                    if (h != null && h.remaining() >= 12) {
+                        val a = ByteArray(h.remaining()); h.get(a)
+                        if (String(a, 0, 8) == "OpusHead") preSkip = (a[10].toInt() and 255) or ((a[11].toInt() and 255) shl 8)
+                    }
+                } else if (o >= 0) {
+                    idle = 0
+                    if (info.size > 0 && info.flags and MediaCodec.BUFFER_FLAG_CODEC_CONFIG == 0) {
+                        val ob = enc.getOutputBuffer(o)!!
+                        ob.position(info.offset); ob.limit(info.offset + info.size)
+                        val a = ByteArray(info.size); ob.get(a); packets.add(a)
+                    }
                     val eos = info.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM != 0
                     enc.releaseOutputBuffer(o, false)
                     if (eos) break
-                }
+                } else if (inDone) idle++
             }
-            if (started) m.stop()
         } finally {
             try { enc.stop() } catch (e: Exception) {}
             enc.release()
-            try { mux?.release() } catch (e: Exception) {}
         }
+        if (packets.isNotEmpty()) out.writeBytes(OggOpus.mux(packets, preSkip, RATE))
     }
 }

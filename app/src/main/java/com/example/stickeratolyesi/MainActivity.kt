@@ -197,7 +197,7 @@ class MainActivity : Activity() {
         val snd = p.soundFile(f)
         val items = if (snd.exists()) arrayOf("Ses ya da video dosyasından değiştir", "Dinle", "Sesi kaldır")
             else arrayOf("Ses ya da video dosyasından ekle")
-        AlertDialog.Builder(this).setTitle("Sticker sesi (en fazla 8 sn)").setItems(items) { _, i ->
+        AlertDialog.Builder(this).setTitle("Sticker sesi (en fazla ${SoundMaker.MAX_MS / 1000.0} sn)").setItems(items) { _, i ->
             when (i) {
                 0 -> {
                     soundTarget = p to f
@@ -275,7 +275,7 @@ class MainActivity : Activity() {
         if (c != RESULT_OK) return
         if (r == 7) {
             val (sp, sf) = soundTarget ?: return; val su = d?.data ?: return
-            Thread { addSound(sp, sf, su, 0L, 8000L); runOnUiThread { render() } }.start(); return
+            Thread { addSound(sp, sf, su, 0L, SoundMaker.MAX_MS); runOnUiThread { render() } }.start(); return
         }
         if (r == 5) { val ip = iconTarget ?: return; val iu = d?.data ?: return; saveIcon(ip, iu); return }
         val p = target ?: return
