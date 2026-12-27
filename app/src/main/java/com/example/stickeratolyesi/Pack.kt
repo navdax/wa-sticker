@@ -69,6 +69,8 @@ class Pack(val c: Context, val id: String) {
     /** Hem hareketli hem statik sticker içeriyor mu? */
     val mixed: Boolean get() = stickers().let { l -> l.any { isAnim(it) } && l.any { !isAnim(it) } }
     fun delete() { d.deleteRecursively() }
+    /** Stickerın sesi (varsa): aynı adlı .opus dosyası. */
+    fun soundFile(f: File) = File(d, f.nameWithoutExtension + ".opus")
 
     /** WhatsApp'a gidecek (dosya adı, kaynak) listesi. 3'ten az sticker varsa mevcutlar kopyalanarak 3'e tamamlanır. */
     fun exportItems(): List<Pair<String, File>> {
@@ -91,6 +93,7 @@ class Pack(val c: Context, val id: String) {
             list.forEach { f ->
                 val g = File(p.d, f.name); f.copyTo(g, true)
                 p.setEmoji(g, emojis(f).replace(",", ""))
+                soundFile(f).let { if (it.exists()) it.copyTo(p.soundFile(g), true) }
             }
             res.add(p)
         }
@@ -115,6 +118,12 @@ class Pack(val c: Context, val id: String) {
             out.deleteRecursively(); out.mkdirs()
             val an = animated
             for ((name, f) in exportItems()) File(out, name).writeBytes(if (an && !isAnim(f)) Media.staticToAnim(f) else f.readBytes())
+            for (f in src) {
+                val snd = soundFile(f)
+                if (!snd.exists()) continue
+                if (snd.length() > SoundMaker.MAX_BYTES) throw IllegalStateException("Bir stickerın sesi 256 KB sınırını aşıyor")
+                snd.copyTo(File(out, snd.name), true)
+            }
             val limit = if (an) ANIM_LIMIT else STATIC_LIMIT
             for (f in out.listFiles { x -> x.name.endsWith(".webp") } ?: emptyArray())
                 if (f.length() > limit) throw IllegalStateException("Bir sticker çok büyük (${f.length() / 1024} KB, sınır ${limit / 1024} KB)")

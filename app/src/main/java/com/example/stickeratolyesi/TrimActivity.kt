@@ -19,6 +19,7 @@ import android.view.MotionEvent
 import android.view.ScaleGestureDetector
 import android.view.View
 import android.widget.Button
+import android.widget.CheckBox
 import android.widget.EditText
 import android.widget.FrameLayout
 import android.widget.HorizontalScrollView
@@ -63,6 +64,7 @@ class TrimActivity : Activity() {
     private var cues: List<Cue> = emptyList()
     private lateinit var capView: TextView
     private lateinit var subBtn: Button
+    private lateinit var sndBox: CheckBox
     @Volatile private var cancelSubs = false
     private val subLabel = "💬  Otomatik altyazı ekle"
     private val h = Handler(Looper.getMainLooper())
@@ -123,6 +125,12 @@ class TrimActivity : Activity() {
         subBtn.layoutParams = LinearLayout.LayoutParams(-1, Ui.dp(this, 42)).apply { topMargin = Ui.dp(this@TrimActivity, 4) }
         if (isGif) subBtn.visibility = View.GONE   // GIF'te ses yok
         root.addView(subBtn)
+        sndBox = CheckBox(this).apply {
+            text = "🔊  Videonun sesini stickera ekle"; setTextColor(Ui.INK)
+            setOnCheckedChangeListener { _, on -> val v = if (on) 1f else 0f; try { mp?.setVolume(v, v) } catch (e: Exception) {} }
+        }
+        if (isGif) sndBox.visibility = View.GONE
+        root.addView(sndBox)
 
         info = Ui.label(this, "", 14f, true, Ui.G).apply { setPadding(0, Ui.dp(this@TrimActivity, 6), 0, Ui.dp(this@TrimActivity, 4)) }
         root.addView(info)
@@ -138,7 +146,7 @@ class TrimActivity : Activity() {
             Ui.btn(this, "Vazgeç", false) { setResult(RESULT_CANCELED); finish() },
             Ui.btn(this, "Tamam") {
                 setResult(RESULT_OK, Intent().putExtra("s", bar.start).putExtra("e", bar.end)
-                    .putExtra("z", zoom).putExtra("x", panX).putExtra("y", panY).putExtra("subs", Captions.toJson(cues)))
+                    .putExtra("z", zoom).putExtra("x", panX).putExtra("y", panY).putExtra("subs", Captions.toJson(cues)).putExtra("snd", sndBox.isChecked))
                 finish()
             }))
         setContentView(root)
@@ -312,7 +320,7 @@ class TrimActivity : Activity() {
             video = vv; content = vv
             inner.addView(vv, FrameLayout.LayoutParams(-1, -1, Gravity.CENTER))
             vv.setOnPreparedListener { p ->
-                mp = p; p.setVolume(0f, 0f)
+                mp = p; val v = if (sndBox.isChecked) 1f else 0f; p.setVolume(v, v)
                 p.seekTo(bar.start, MediaPlayer.SEEK_CLOSEST)
                 vv.start(); playing = true
             }

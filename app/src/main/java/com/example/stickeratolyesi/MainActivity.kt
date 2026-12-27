@@ -16,6 +16,7 @@ class MainActivity : Activity() {
     var tab = 0; var open: Pack? = null; var target: Pack? = null
     var pend: Uri? = null; var pendT = ""
     var iconTarget: Pack? = null
+    var soundTarget: Pair<Pack, File>? = null
     val lim = arrayOf<InputFilter>(InputFilter.LengthFilter(128))
     fun dp(v: Int) = Ui.dp(this, v)
     fun toast(s: String) = Toast.makeText(this, s, Toast.LENGTH_LONG).show()
@@ -132,7 +133,7 @@ class MainActivity : Activity() {
             g.addView(thumb(f, true).apply {
                 layoutParams = GridLayout.LayoutParams().apply { width = dp(96); height = dp(96); setMargins(dp(4), dp(4), dp(4), dp(4)) }
                 setOnClickListener { emojiDialog(p, f) }
-                setOnLongClickListener { f.delete(); p.bump(); render(); true }
+                setOnLongClickListener { p.soundFile(f).delete(); f.delete(); p.bump(); render(); true }
             })
         }
         body.addView(g); body.addView(Ui.gap(this, 12))
@@ -188,8 +189,34 @@ class MainActivity : Activity() {
     }
     fun emojiDialog(p: Pack, f: File) {
         val et = EditText(this).apply { setText(p.emojis(f).replace(",", "")) }
-        AlertDialog.Builder(this).setTitle("Emoji (en fazla 3)").setView(et)
-            .setPositiveButton("Tamam") { _, _ -> p.setEmoji(f, et.text.toString()); p.bump() }.show()
+        AlertDialog.Builder(this).setTitle(if (p.soundFile(f).exists()) "Emoji (en fazla 3) · 🔊 sesli" else "Emoji (en fazla 3)").setView(et)
+            .setPositiveButton("Tamam") { _, _ -> p.setEmoji(f, et.text.toString()); p.bump() }
+            .setNeutralButton("🔊 Ses") { _, _ -> soundDialog(p, f) }.show()
+    }
+    fun soundDialog(p: Pack, f: File) {
+        val snd = p.soundFile(f)
+        val items = if (snd.exists()) arrayOf("Ses ya da video dosyasından değiştir", "Dinle", "Sesi kaldır")
+            else arrayOf("Ses ya da video dosyasından ekle")
+        AlertDialog.Builder(this).setTitle("Sticker sesi (en fazla 8 sn)").setItems(items) { _, i ->
+            when (i) {
+                0 -> {
+                    soundTarget = p to f
+                    startActivityForResult(Intent(Intent.ACTION_GET_CONTENT).setType("*/*").putExtra(Intent.EXTRA_MIME_TYPES, arrayOf("audio/*", "video/*")), 7)
+                }
+                1 -> try {
+                    android.media.MediaPlayer().apply { setDataSource(snd.path); setOnCompletionListener { it.release() }; prepare(); start() }
+                } catch (e: Exception) { toast("Çalınamadı") }
+                else -> { snd.delete(); p.bump(); render() }
+            }
+        }.show()
+    }
+    /** Arka plan iş parçacığında çağrılır. Başarısız olursa eski ses korunur. */
+    fun addSound(p: Pack, f: File, u: Uri, st: Long, en: Long) {
+        val tmp = File(cacheDir, "snd_${System.currentTimeMillis()}.opus")
+        val ok = try { SoundMaker.make(this, u, st, en, tmp) } catch (e: Exception) { false }
+        if (ok) { tmp.copyTo(p.soundFile(f), true); p.bump() }
+        tmp.delete()
+        runOnUiThread { toast(if (ok) "Ses eklendi" else "Ses eklenemedi (dosyada ses olmayabilir)") }
     }
     fun send(p: Pack) {
         if (p.stickers().size < Pack.MIN_STICKERS) { toast("Önce pakete bir sticker ekle"); return }
@@ -221,15 +248,17 @@ class MainActivity : Activity() {
     }
 
     // ---- Sticker üretimi
-    fun store(p: Pack, fr: List<Bitmap>?, ms: Int, first: Bitmap) {
+    fun store(p: Pack, fr: List<Bitmap>?, ms: Int, first: Bitmap, after: (File) -> Unit = {}) {
         try {
             val anim = (fr?.size ?: 0) > 1
-            File(p.d, "s${System.currentTimeMillis()}.webp").writeBytes(if (anim) Maker.anim(fr!!, ms) else Maker.still(first))
+            val file = File(p.d, "s${System.currentTimeMillis()}.webp")
+            file.writeBytes(if (anim) Maker.anim(fr!!, ms) else Maker.still(first))
+            after(file)
             p.bump()
         } catch (e: Exception) { runOnUiThread { toast("Dönüştürülemedi: ${e.message}") } }
         runOnUiThread { toast("Eklendi"); tab = 1; open = p; render() }
     }
-    fun convert(u: Uri, t: String, st: Long, en: Long, z: Float = 1f, px: Float = 0f, py: Float = 0f, subs: List<Cue> = emptyList()) {
+    fun convert(u: Uri, t: String, st: Long, en: Long, z: Float = 1f, px: Float = 0f, py: Float = 0f, subs: List<Cue> = emptyList(), snd: Boolean = false) {
         val p = target ?: return
         toast("Dönüştürülüyor…")
         Thread {
@@ -238,19 +267,23 @@ class MainActivity : Activity() {
                 if (t.startsWith("video/")) Maker.video(this, u, st, en, z, px, py, subs)?.let { fr = it.first; ms = it.second }
                 else if (t == "image/gif") Maker.gif(this, u, st, en, z, px, py)?.let { fr = it.first; ms = it.second }
             } catch (e: Exception) {}
-            if ((fr?.size ?: 0) > 1) store(p, fr, ms, fr!![0])
+            if ((fr?.size ?: 0) > 1) store(p, fr, ms, fr!![0]) { file -> if (snd && t.startsWith("video/")) addSound(p, file, u, st, en) }
             else runOnUiThread { startActivityForResult(Intent(this, EditorActivity::class.java).setData(u).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION), 3) }
         }.start()
     }
     override fun onActivityResult(r: Int, c: Int, d: Intent?) {
         if (c != RESULT_OK) return
+        if (r == 7) {
+            val (sp, sf) = soundTarget ?: return; val su = d?.data ?: return
+            Thread { addSound(sp, sf, su, 0L, 8000L); runOnUiThread { render() } }.start(); return
+        }
         if (r == 5) { val ip = iconTarget ?: return; val iu = d?.data ?: return; saveIcon(ip, iu); return }
         val p = target ?: return
         if (r == 3) {
             val b = BitmapFactory.decodeFile(File(cacheDir, "out.png").path) ?: return
             Thread { store(p, null, 100, Maker.frame(b)) }.start(); return
         }
-        if (r == 4) { val u = pend ?: return; convert(u, pendT, d?.getLongExtra("s", 0L) ?: 0L, d?.getLongExtra("e", 0L) ?: 0L, d?.getFloatExtra("z", 1f) ?: 1f, d?.getFloatExtra("x", 0f) ?: 0f, d?.getFloatExtra("y", 0f) ?: 0f, Captions.fromJson(d?.getStringExtra("subs"))); return }
+        if (r == 4) { val u = pend ?: return; convert(u, pendT, d?.getLongExtra("s", 0L) ?: 0L, d?.getLongExtra("e", 0L) ?: 0L, d?.getFloatExtra("z", 1f) ?: 1f, d?.getFloatExtra("x", 0f) ?: 0f, d?.getFloatExtra("y", 0f) ?: 0f, Captions.fromJson(d?.getStringExtra("subs")), d?.getBooleanExtra("snd", false) ?: false); return }
         if (r != 1 && r != 6) return
         // r == 6: çevrimiçi aramadan inen GIF (uygulama önbelleğindeki dosya yolu)
         val u = (if (r == 6) d?.getStringExtra("path")?.let { Uri.fromFile(File(it)) } else d?.data) ?: return

@@ -12,7 +12,7 @@ object AudioPcm {
      * [st, en) aralığındaki sesi sink'e (bayt dizisi, uzunluk) parça parça verir.
      * Dönüş: ilk ses bloğunun videodaki zamanı (ms); videoda ses yoksa -1.
      */
-    fun stream(c: Context, u: Uri, st: Long, en: Long, cancelled: () -> Boolean, sink: (ByteArray, Int) -> Unit): Long {
+    fun stream(c: Context, u: Uri, st: Long, en: Long, cancelled: () -> Boolean, outRate: Int = 16000, sink: (ByteArray, Int) -> Unit): Long {
         val ex = MediaExtractor()
         var codec: MediaCodec? = null
         try {
@@ -56,17 +56,20 @@ object AudioPcm {
                         ob.position(info.offset); ob.limit(info.offset + info.size)
                         val sb = ob.order(ByteOrder.LITTLE_ENDIAN).asShortBuffer()
                         val frames = sb.remaining() / maxOf(ch, 1)
-                        val out = ByteArray(((frames * 16000L / rate) + 4).toInt() * 2)
+                        val out = ByteArray(((frames * outRate.toLong() / rate) + 4).toInt() * 2)
                         var o = 0
-                        val step = rate / 16000.0
+                        val step = rate / outRate.toDouble()
                         for (f in 0 until frames) {
                             var sum = 0
                             for (k in 0 until ch) sum += sb.get(f * ch + k).toInt()
                             acc += (sum / ch).toLong(); cnt++; phase += 1.0
-                            if (phase >= step && o + 2 <= out.size) {
-                                phase -= step
+                            if (phase >= step) {
                                 val v = (acc / cnt).toInt().coerceIn(-32768, 32767)
-                                out[o++] = v.toByte(); out[o++] = (v shr 8).toByte()
+                                // Kaynak hızı hedeften düşükse aynı örnek tekrarlanır (hız ve perde bozulmaz)
+                                while (phase >= step && o + 2 <= out.size) {
+                                    phase -= step
+                                    out[o++] = v.toByte(); out[o++] = (v shr 8).toByte()
+                                }
                                 acc = 0; cnt = 0
                             }
                         }

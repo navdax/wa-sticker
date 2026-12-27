@@ -27,8 +27,8 @@ class StickerProvider : ContentProvider() {
             3 -> {
                 val id = u.lastPathSegment!!; if (!safe(id)) return null
                 val pk = Pack(ctx, id)
-                MatrixCursor(arrayOf("sticker_file_name", "sticker_emoji", "sticker_accessibility_text")).apply {
-                    pk.exportItems().forEach { (name, f) -> addRow(arrayOf<Any>(name, pk.emojis(f), "sticker")) }
+                MatrixCursor(arrayOf("sticker_file_name", "sticker_emoji", "sticker_accessibility_text", "sticker_sound_file_name")).apply {
+                    pk.exportItems().forEach { (name, f) -> val snd = pk.soundFile(f); addRow(arrayOf<Any>(name, pk.emojis(f), "sticker", if (snd.exists()) snd.name else "")) }
                 }
             }
             else -> null
@@ -49,7 +49,7 @@ class StickerProvider : ContentProvider() {
         1 -> "vnd.android.cursor.dir/vnd.${Pack.AUTH}.metadata"
         2 -> "vnd.android.cursor.item/vnd.${Pack.AUTH}.metadata"
         3 -> "vnd.android.cursor.dir/vnd.${Pack.AUTH}.stickers"
-        4 -> if (u.lastPathSegment!!.endsWith(".png")) "image/png" else "image/webp"
+        4 -> u.lastPathSegment!!.let { if (it.endsWith(".png")) "image/png" else if (it.endsWith(".opus")) "audio/ogg" else "image/webp" }
         else -> null
     }
     override fun insert(u: Uri, v: ContentValues?): Uri? = null
