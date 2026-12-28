@@ -59,6 +59,7 @@ class TrimActivity : Activity() {
     private var t0 = 0L
     private var gen = 0
     private var zoom = 1f
+    private var fill = 1f
     private var panX = 0f
     private var panY = 0f
     private var cues: List<Cue> = emptyList()
@@ -93,7 +94,7 @@ class TrimActivity : Activity() {
             setPadding(Ui.dp(this@TrimActivity, 16), Ui.dp(this@TrimActivity, 40), Ui.dp(this@TrimActivity, 16), Ui.dp(this@TrimActivity, 16))
         }
         root.addView(Ui.label(this, "Bölüm ve boyut", 22f, true))
-        root.addView(Ui.label(this, "Alttaki tutamaçlarla bölümü seç (en fazla 8 sn). Önizlemede sürükle: konumlandır · iki parmak ya da kaydırıcı: büyüt.", 12f, false, Ui.MUT))
+        root.addView(Ui.label(this, "Alttaki tutamaçlarla bölümü seç (en fazla 8 sn). Önizlemede sürükle: konumlandır · iki parmak ya da kaydırıcı: büyüt. “Büyüt” yazısına dokun: doldur / sığdır.", 12f, false, Ui.MUT))
         root.addView(Ui.gap(this, 8))
 
         box = FrameLayout(this)
@@ -119,7 +120,9 @@ class TrimActivity : Activity() {
 
         val zr = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
         zoomLbl = Ui.label(this, "Büyüt: 100%", 13f, true).apply {
-            setOnClickListener { zoom = 1f; panX = 0f; panY = 0f; zoomBar.progress = 0; applyTransform() }
+            setOnClickListener {   // dokun: doldur <-> sığdır
+                setZoomTo(if (zoom > 1.01f) 1f else fill); panX = 0f; panY = 0f; applyTransform()
+            }
         }
         zoomBar = SeekBar(this).apply { max = 300; progress = 0 }
         zoomBar.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
@@ -294,6 +297,16 @@ class TrimActivity : Activity() {
     }
 
     // ---- Yakınlaştırma / konumlandırma
+    private fun setZoomTo(z: Float) { zoom = z; zoomBar.progress = ((z - 1f) * 100).toInt(); applyTransform() }
+
+    /** Kaynak kare değilse başlangıçta kareyi dolduracak kadar yakınlaştır. */
+    private fun startFilled(w: Int, hgt: Int) {
+        if (w <= 0 || hgt <= 0) return
+        fill = maxOf(w, hgt).toFloat() / minOf(w, hgt)
+        zoomBar.max = maxOf(300, ((fill - 1f) * 100).toInt() + 200)
+        setZoomTo(fill)
+    }
+
     private fun applyTransform() {
         zoomLbl.text = "Büyüt: ${(zoom * 100).toInt()}%"
         val c = content ?: return
@@ -304,7 +317,7 @@ class TrimActivity : Activity() {
     private fun setupGestures() {
         val sgd = ScaleGestureDetector(this, object : ScaleGestureDetector.SimpleOnScaleGestureListener() {
             override fun onScale(d: ScaleGestureDetector): Boolean {
-                zoom = (zoom * d.scaleFactor).coerceIn(1f, 4f)
+                zoom = (zoom * d.scaleFactor).coerceIn(1f, maxOf(4f, fill * 2))
                 zoomBar.progress = ((zoom - 1f) * 100).toInt()
                 applyTransform(); return true
             }
@@ -341,6 +354,7 @@ class TrimActivity : Activity() {
             val k = minOf(1f, 480f / m.width())
             gifBmp = Bitmap.createBitmap(maxOf(1, (m.width() * k).toInt()), maxOf(1, (m.height() * k).toInt()), Bitmap.Config.ARGB_8888)
             t0 = SystemClock.uptimeMillis(); playing = true
+            startFilled(m.width(), m.height())
         } else {
             val vv = VideoView(this)
             video = vv; content = vv
@@ -349,6 +363,7 @@ class TrimActivity : Activity() {
                 mp = p; val v = if (sndBox.isChecked) 1f else 0f; p.setVolume(v, v)
                 p.seekTo(bar.start, MediaPlayer.SEEK_CLOSEST)
                 vv.start(); playing = true
+                startFilled(p.videoWidth, p.videoHeight)
             }
             vv.setOnCompletionListener { p -> p.seekTo(bar.start, MediaPlayer.SEEK_CLOSEST); vv.start() }
             vv.setOnErrorListener { _, _, _ -> Toast.makeText(this, "Video oynatılamadı", Toast.LENGTH_LONG).show(); true }

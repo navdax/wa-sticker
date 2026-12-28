@@ -15,6 +15,16 @@ object Maker {
         Canvas(b).drawBitmap(src, null, RectF(cx - w / 2, cy - h / 2, cx + w / 2, cy + h / 2), Paint(Paint.FILTER_BITMAP_FLAG))
         return b
     }
+    /** Kare tamamen doluysa (dört köşe opaksa) köşeleri WhatsApp'taki gibi yuvarlar. */
+    fun round(b: Bitmap): Bitmap {
+        if (listOf(1 to 1, 510 to 1, 1 to 510, 510 to 510).any { (x, y) -> Color.alpha(b.getPixel(x, y)) < 255 }) return b
+        val corners = Path().apply {
+            addRoundRect(RectF(0f, 0f, 512f, 512f), 44f, 44f, Path.Direction.CW)
+            fillType = Path.FillType.INVERSE_WINDING
+        }
+        Canvas(b).drawPath(corners, Paint(Paint.ANTI_ALIAS_FLAG).apply { xfermode = PorterDuffXfermode(PorterDuff.Mode.CLEAR) })
+        return b
+    }
     private fun webp(b: Bitmap, q: Int): ByteArray {
         val o = ByteArrayOutputStream(); b.compress(Bitmap.CompressFormat.WEBP_LOSSY, q, o); return o.toByteArray()
     }
@@ -44,7 +54,7 @@ object Maker {
         val cap = minOf(en, m.duration().toLong(), st + 8000); val l = ArrayList<Bitmap>(); var t = st
         while (t < cap) {
             val b = Bitmap.createBitmap(m.width(), m.height(), Bitmap.Config.ARGB_8888)
-            m.setTime(t.toInt()); m.draw(Canvas(b), 0f, 0f); l.add(frame(b, z, px, py)); t += 100
+            m.setTime(t.toInt()); m.draw(Canvas(b), 0f, 0f); l.add(round(frame(b, z, px, py))); t += 100
         }
         return if (l.isEmpty()) null else l to 100
     }
@@ -52,7 +62,7 @@ object Maker {
     fun video(c: Context, u: Uri, st: Long, en: Long, z: Float = 1f, px: Float = 0f, py: Float = 0f, subs: List<Cue> = emptyList()): Pair<List<Bitmap>, Int>? {
         val r = MediaMetadataRetriever(); r.setDataSource(c, u)
         val cap = minOf(en, st + 8000); val l = ArrayList<Bitmap>(); var t = st
-        while (t < cap) { r.getFrameAtTime(t * 1000, MediaMetadataRetriever.OPTION_CLOSEST)?.let { src -> val fb = frame(src, z, px, py); Captions.at(subs, t)?.let { cue -> Captions.draw(fb, cue.text) }; l.add(fb) }; t += 125 }
+        while (t < cap) { r.getFrameAtTime(t * 1000, MediaMetadataRetriever.OPTION_CLOSEST)?.let { src -> val fb = round(frame(src, z, px, py)); Captions.at(subs, t)?.let { cue -> Captions.draw(fb, cue.text) }; l.add(fb) }; t += 125 }
         r.release()
         return if (l.isEmpty()) null else l to 125
     }

@@ -87,11 +87,13 @@ class EditorView(c: Context) : View(c) {
     fun setZoom(z: Float) { bz = z.coerceIn(ZMIN, ZMAX); changed() }
     /** Taşıma/yakınlaştırmayı görsele işler; kesme ve arka plan silme işlemlerinden önce gerekir. */
     fun bake() {
-        if (bz == 1f && bx == 0f && by == 0f) return
+        if (bz == 1f && bx == 0f && by == 0f && base.width == S && base.height == S) return
         val o = Bitmap.createBitmap(S, S, Bitmap.Config.ARGB_8888)
-        val cv = Canvas(o); cv.translate(bx, by); cv.scale(bz, bz, S / 2f, S / 2f); cv.drawBitmap(base, 0f, 0f, bmpPaint)
+        val cv = Canvas(o); cv.translate(bx, by); cv.scale(bz, bz, S / 2f, S / 2f); drawBase(cv)
         base = o; bz = 1f; bx = 0f; by = 0f; changed(); onZoomChanged?.invoke(bz)
     }
+    /** Görsel tuvalden büyük olabilir (kareyi dolduran fotoğraf); her zaman ortalanır. */
+    private fun drawBase(cv: Canvas) { cv.drawBitmap(base, (S - base.width) / 2f, (S - base.height) / 2f, bmpPaint) }
     fun applySegment(b: Bitmap) {
         push(); base = autoCrop(b); bz = 1f; bx = 0f; by = 0f; changed(); onZoomChanged?.invoke(bz)
     }
@@ -123,8 +125,9 @@ class EditorView(c: Context) : View(c) {
         val layer = Bitmap.createBitmap(S, S, Bitmap.Config.ARGB_8888)
         val lc = Canvas(layer)
         lc.save(); lc.translate(bx, by); lc.scale(bz, bz, S / 2f, S / 2f)
-        lc.drawBitmap(base, 0f, 0f, bmpPaint)
+        drawBase(lc)
         lc.restore()
+        Maker.round(layer)
         for (t in texts) drawText(lc, t)
         val r = BORDERS[borderIdx].toFloat()
         if (r <= 0f) return layer

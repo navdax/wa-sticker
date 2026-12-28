@@ -81,7 +81,13 @@ class EditorActivity : Activity() {
         Thread {
             val b = try { load(uri) } catch (e: Exception) { null }
             runOnUiThread {
-                if (b == null) { toast("Görsel açılamadı"); finish() } else view.setInitial(Maker.frame(b))
+                if (b == null) { toast("Görsel açılamadı"); finish() } else view.setInitial(
+                    if (b.hasAlpha()) Maker.frame(b)   // saydam görsel: tamamı görünsün
+                    else {
+                        // Fotoğraf: kısa kenar kareyi doldurur (WhatsApp gibi); sürükleyip küçültebilirsin
+                        val k = 512f / minOf(b.width, b.height)
+                        Bitmap.createScaledBitmap(b, maxOf(512, (b.width * k).toInt()), maxOf(512, (b.height * k).toInt()), true)
+                    })
             }
         }.start()
     }
