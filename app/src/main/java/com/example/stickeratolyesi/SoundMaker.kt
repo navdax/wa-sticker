@@ -17,19 +17,33 @@ object SoundMaker {
     const val MAX_MS = 9800L
 
     /** Kaynağın [st, en) sesini out dosyasına yazar (en fazla MAX_MS). Ses yoksa false. */
-    fun make(c: Context, u: Uri, st: Long, en: Long, out: File): Boolean {
+    fun make(c: Context, u: Uri, st: Long, en: Long, out: File, animMs: Int = 0): Boolean {
         val end = minOf(en, st + MAX_MS)
         val pcm = ByteArrayOutputStream()
-        if (AudioPcm.stream(c, u, st, end, { false }, RATE) { b, n -> pcm.write(b, 0, n) } < 0) return false
+        val first = AudioPcm.stream(c, u, st, end, { false }, RATE) { b, n -> pcm.write(b, 0, n) }
+        if (first < 0) return false
         var data = pcm.toByteArray()
-        val max = ((end - st) * RATE / 1000 * 2).toInt()
+        val perMs = RATE / 1000 * 2   // 1 ms'lik bayt
+        // Sesin başlangıcını bölümün başlangıcına hizala
+        val off = ((first - st) * perMs).toInt()
+        data = if (off > 0) ByteArray(off) + data else data.copyOfRange(minOf(-off, data.size), data.size)
+        val max = ((end - st) * perMs).toInt()
         if (data.size > max) data = data.copyOf(max)
-        if (data.size < 2) return false
+        if (data.size < perMs) return false
+        // Hareketli stickerda ses, animasyon döngüsünün tam katı uzunlukta olur (loopta kayma olmaz)
+        if (animMs > 0) {
+            val natural = data.size / perMs
+            var loops = maxOf(1, (natural + animMs - 201) / animMs)
+            loops = minOf(loops, maxOf(1, (MAX_MS / animMs).toInt()))
+            data = data.copyOf(loops * animMs * perMs)   // kısaysa sessizlikle tamamlar
+        }
         encode(data, out)
         return out.length() in 1..MAX_BYTES
     }
 
-    private fun encode(pcm: ByteArray, out: File) {
+    private fun encode(audio: ByteArray, out: File) {
+        val samples = audio.size / 2L
+        val pcm = audio.copyOf(audio.size + RATE / 25 * 2)   // kodlayıcı gecikmesi için 40 ms pay; sonda kırpılır
         val fmt = MediaFormat.createAudioFormat(MediaFormat.MIMETYPE_AUDIO_OPUS, RATE, 1).apply {
             setInteger(MediaFormat.KEY_BIT_RATE, 32000)
             setInteger(MediaFormat.KEY_MAX_INPUT_SIZE, 16384)
@@ -77,6 +91,6 @@ object SoundMaker {
             try { enc.stop() } catch (e: Exception) {}
             enc.release()
         }
-        if (packets.isNotEmpty()) out.writeBytes(OggOpus.mux(packets, preSkip, RATE))
+        if (packets.isNotEmpty()) out.writeBytes(OggOpus.mux(packets, preSkip, RATE, preSkip + samples * (48000L / RATE)))
     }
 }

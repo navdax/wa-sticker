@@ -44,7 +44,14 @@ object OggOpus {
     }
 
     /** Mono Opus paketlerinden tam bir .opus dosyası üretir. */
-    fun mux(packets: List<ByteArray>, preSkip: Int, inputRate: Int): ByteArray {
+    fun mux(all: List<ByteArray>, preSkip: Int, inputRate: Int, endGranule: Long = -1): ByteArray {
+        // Bitiş noktasından sonraki paketleri at; yoksa fazlalık yeni bir sayfaya taşar ve kırpılamaz
+        var packets = all
+        if (endGranule > 0) {
+            var cum = 0L; var n = 0
+            while (n < all.size && cum < endGranule) { cum += samples(all[n]); n++ }
+            packets = all.subList(0, n)
+        }
         val head = "OpusHead".toByteArray() + byteArrayOf(1, 1) + le(preSkip.toLong(), 2) + le(inputRate.toLong(), 4) + byteArrayOf(0, 0, 0)
         val vendor = "StickerAtolyesi".toByteArray()
         val tags = "OpusTags".toByteArray() + le(vendor.size.toLong(), 4) + vendor + le(0, 4)
@@ -58,8 +65,12 @@ object OggOpus {
             while (i < packets.size && dur < 48000 && segs + packets[i].size / 255 + 1 <= 255) {
                 group.add(packets[i]); segs += packets[i].size / 255 + 1; dur += samples(packets[i]); i++
             }
+            val before = granule
             granule += dur
-            out.write(page(group, if (i == packets.size) 4 else 0, granule, seq++))
+            val last = i == packets.size
+            // Son sayfada sondan kırpma (RFC 7845): çalma süresi tam istenen uzunlukta olur
+            val g = if (last && endGranule > before) minOf(granule, endGranule) else granule
+            out.write(page(group, if (last) 4 else 0, g, seq++))
         }
         return out.toByteArray()
     }
@@ -69,10 +80,12 @@ object OggOpus {
         val packets = ArrayList<ByteArray>()
         val cur = ByteArrayOutputStream()
         var p = 0
+        var end = -1L
         while (p + 27 <= b.size && String(b, p, 4) == "OggS") {
             val n = b[p + 26].toInt() and 255
             if (p + 27 + n > b.size) break
             var d = p + 27 + n
+            end = 0L; for (k in 7 downTo 0) end = (end shl 8) or (b[p + 6 + k].toLong() and 255)
             for (s in 0 until n) {
                 val len = b[p + 27 + s].toInt() and 255
                 if (d + len > b.size) return b
@@ -87,6 +100,6 @@ object OggOpus {
         val preSkip = u(10) or (u(11) shl 8)
         val rate = u(12) or (u(13) shl 8) or (u(14) shl 16) or (u(15) shl 24)
         val audio = packets.drop(1).filter { it.isNotEmpty() && !(it.size >= 8 && String(it, 0, 8) == "OpusTags") }
-        return if (audio.isEmpty()) b else mux(audio, preSkip, rate)
+        return if (audio.isEmpty()) b else mux(audio, preSkip, rate, end)
     }
 }

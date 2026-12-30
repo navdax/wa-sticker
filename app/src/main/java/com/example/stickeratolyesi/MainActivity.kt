@@ -214,7 +214,7 @@ class MainActivity : Activity() {
     /** Arka plan iş parçacığında çağrılır. Başarısız olursa eski ses korunur. */
     fun addSound(p: Pack, f: File, u: Uri, st: Long, en: Long) {
         val tmp = File(cacheDir, "snd_${System.currentTimeMillis()}.opus")
-        val ok = try { SoundMaker.make(this, u, st, en, tmp) } catch (e: Exception) { false }
+        val ok = try { SoundMaker.make(this, u, st, en, tmp, Maker.animDuration(f)) } catch (e: Exception) { false }
         if (ok) { tmp.copyTo(p.soundFile(f), true); p.bump() }
         tmp.delete()
         runOnUiThread { toast(if (ok) "Ses eklendi" else "Ses eklenemedi (dosyada ses olmayabilir)") }
@@ -249,11 +249,11 @@ class MainActivity : Activity() {
     }
 
     // ---- Sticker üretimi
-    fun store(p: Pack, fr: List<Bitmap>?, ms: Int, first: Bitmap, after: (File) -> Unit = {}) {
+    fun store(p: Pack, fr: List<Bitmap>?, ms: Int, first: Bitmap, totalMs: Int = 0, after: (File) -> Unit = {}) {
         try {
             val anim = (fr?.size ?: 0) > 1
             val file = File(p.d, "s${System.currentTimeMillis()}.webp")
-            file.writeBytes(if (anim) Maker.anim(fr!!, ms) else Maker.still(first))
+            file.writeBytes(if (anim) Maker.anim(fr!!, ms, total = if (totalMs > 0) totalMs else fr.size * ms) else Maker.still(first))
             after(file)
             p.bump()
         } catch (e: Exception) { runOnUiThread { toast("Dönüştürülemedi: ${e.message}") } }
@@ -268,7 +268,7 @@ class MainActivity : Activity() {
                 if (t.startsWith("video/")) Maker.video(this, u, st, en, z, px, py, subs)?.let { fr = it.first; ms = it.second }
                 else if (t == "image/gif") Maker.gif(this, u, st, en, z, px, py)?.let { fr = it.first; ms = it.second }
             } catch (e: Exception) {}
-            if ((fr?.size ?: 0) > 1) store(p, fr, ms, fr!![0]) { file -> if (snd && t.startsWith("video/")) addSound(p, file, u, st, en) }
+            if ((fr?.size ?: 0) > 1) store(p, fr, ms, fr!![0], if (t.startsWith("video/")) (minOf(en, st + 8000) - st).toInt() else 0) { file -> if (snd && t.startsWith("video/")) addSound(p, file, u, st, en) }
             else runOnUiThread { startActivityForResult(Intent(this, EditorActivity::class.java).setData(u).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION), 3) }
         }.start()
     }

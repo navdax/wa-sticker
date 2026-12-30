@@ -25,6 +25,17 @@ object Maker {
         Canvas(b).drawPath(corners, Paint(Paint.ANTI_ALIAS_FLAG).apply { xfermode = PorterDuffXfermode(PorterDuff.Mode.CLEAR) })
         return b
     }
+    /** Animasyonlu WebP'nin toplam döngü süresi (ms); statikse 0. */
+    fun animDuration(f: java.io.File): Int {
+        val b = f.readBytes(); var p = 12; var sum = 0
+        fun u(at: Int, n: Int): Int { var v = 0; for (i in n - 1 downTo 0) v = (v shl 8) or (b[at + i].toInt() and 255); return v }
+        while (p + 8 <= b.size) {
+            val size = u(p + 4, 4)
+            if (String(b, p, 4) == "ANMF" && p + 23 <= b.size) sum += u(p + 8 + 12, 3)
+            p += 8 + size + (size and 1)
+        }
+        return sum
+    }
     private fun webp(b: Bitmap, q: Int): ByteArray {
         val o = ByteArrayOutputStream(); b.compress(Bitmap.CompressFormat.WEBP_LOSSY, q, o); return o.toByteArray()
     }
@@ -61,18 +72,24 @@ object Maker {
     /** Video -> kareler (125 ms aralık), seçilen [st, en) aralığı, en fazla 8 sn */
     fun video(c: Context, u: Uri, st: Long, en: Long, z: Float = 1f, px: Float = 0f, py: Float = 0f, subs: List<Cue> = emptyList()): Pair<List<Bitmap>, Int>? {
         val r = MediaMetadataRetriever(); r.setDataSource(c, u)
-        val cap = minOf(en, st + 8000); val l = ArrayList<Bitmap>(); var t = st
-        while (t < cap) { r.getFrameAtTime(t * 1000, MediaMetadataRetriever.OPTION_CLOSEST)?.let { src -> val fb = round(frame(src, z, px, py)); Captions.at(subs, t)?.let { cue -> Captions.draw(fb, cue.text) }; l.add(fb) }; t += 125 }
+        // Kareler seçili süreye eşit aralıklarla alınır; animasyonun toplam süresi sesle birebir aynı olur
+        val total = minOf(en, st + 8000) - st; val n = maxOf(1L, (total + 124) / 125).toInt(); val l = ArrayList<Bitmap>()
+        for (i in 0 until n) {
+            val t = st + total * i / n
+            r.getFrameAtTime(t * 1000, MediaMetadataRetriever.OPTION_CLOSEST)?.let { src ->
+                val fb = round(frame(src, z, px, py)); Captions.at(subs, t)?.let { cue -> Captions.draw(fb, cue.text) }; l.add(fb)
+            }
+        }
         r.release()
-        return if (l.isEmpty()) null else l to 125
+        return if (l.isEmpty()) null else l to (total / n).toInt()
     }
     /** Animasyonlu WebP: 500 KB altına inene kadar kaliteyi, sonra kare sayısını düşürür */
-    fun anim(fr: List<Bitmap>, ms: Int, q0: Int = 70): ByteArray {
-        var f = fr; var d = ms; var q = q0
+    fun anim(fr: List<Bitmap>, ms: Int, q0: Int = 70, total: Int = fr.size * ms): ByteArray {
+        var f = fr; var q = q0
         while (true) {
-            val out = mux(f.map { webp(it, q) }, d)
+            val out = mux(f.map { webp(it, q) }, total)
             if (out.size <= 500_000 || (q <= 10 && f.size <= 4)) return out
-            if (q > 30) q -= 15 else if (f.size > 4) { f = f.filterIndexed { i, _ -> i % 2 == 0 }; d *= 2 } else q = maxOf(q - 5, 5)
+            if (q > 30) q -= 15 else if (f.size > 4) { f = f.filterIndexed { i, _ -> i % 2 == 0 } } else q = maxOf(q - 5, 5)
         }
     }
     private fun le(n: Int, b: Int) = ByteArray(b) { ((n shr (8 * it)) and 255).toByte() }
@@ -81,12 +98,13 @@ object Maker {
         if (d.size % 2 == 1) o.write(0); return o.toByteArray()
     }
     /** Tek tek WebP karelerini RIFF/ANMF ile animasyonlu WebP'ye birleştirir (harici kütüphane yok) */
-    private fun mux(frames: List<ByteArray>, ms: Int): ByteArray {
+    private fun mux(frames: List<ByteArray>, total: Int): ByteArray {
         val body = ByteArrayOutputStream()
         body.write("WEBP".toByteArray())
         body.write(chunk("VP8X", le(0x12, 4) + le(511, 3) + le(511, 3)))
         body.write(chunk("ANIM", le(0, 4) + le(0, 2)))
-        for (w in frames) {
+        for ((idx, w) in frames.withIndex()) {
+            val ms = (total.toLong() * (idx + 1) / frames.size - total.toLong() * idx / frames.size).toInt()
             val data = ByteArrayOutputStream(); var p = 12
             while (p + 8 <= w.size) {
                 val t = String(w, p, 4); var sz = 0
